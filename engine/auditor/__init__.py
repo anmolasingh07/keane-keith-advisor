@@ -11,7 +11,7 @@ from zipfile import BadZipFile
 from openpyxl.utils.exceptions import InvalidFileException
 from pypdf.errors import PdfReadError
 
-from engine.base import Fact, Flag, load_close
+from engine.base import ROOT, Fact, Flag, load_close
 
 from .sources import RawSources
 
@@ -115,12 +115,13 @@ def _read_ingest(path):
     return rows
 
 
-def _location(ref, close_records, ingest_records):
+def _location(ref, close_records, ingest_records, close_errors):
     if ref in close_records:
         name, locator, _ = close_records[ref]
         return name, locator
     if ref not in ingest_records:
-        raise ValueError("missing source ref")
+        reason = f"; Close source index unavailable ({', '.join(close_errors)})" if close_errors else ""
+        raise ValueError(f"missing source ref{reason}")
     source = ingest_records[ref]["source"]
     for kind in ("row", "page", "line"):
         if kind in source:
@@ -142,10 +143,17 @@ def _flag(fact_id, sources, reasons):
 def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) -> list[Flag]:
     if not facts:
         return []
-    draft = load_close(data=data)
-    worked = load_close("worked", data=draft.data)
-    raw = RawSources(draft.data)
-    close_records = worked.records | draft.records
+    if data is None:
+        flat = ROOT / "data"
+        data = flat / "pack" if (flat / "pack/clients").is_dir() else flat
+    raw = RawSources(data)
+    close_records = {}
+    close_errors = []
+    for period in ("worked", "open"):
+        try:
+            close_records.update(load_close(period, data=data).records)
+        except (*READ_ERRORS, ArithmeticError) as error:
+            close_errors.append(f"{period}: {error}")
     ingest_records = _read_ingest(records)
     flags = []
     for index, fact in enumerate(facts, 1):
@@ -159,7 +167,7 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
         sources = []
         for ref in refs:
             try:
-                sources.append(raw.read(*_location(ref, close_records, ingest_records)))
+                sources.append(raw.read(*_location(ref, close_records, ingest_records, close_errors)))
             except READ_ERRORS as error:
                 reasons.append(f"source {ref!r}: {error}")
         if not reasons:
