@@ -98,14 +98,20 @@ class ScenarioPackTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_facts(self.close, Drivers(D("NaN")))
 
-    def test_tillpoint_settlement_rolls_from_bank_holiday_into_next_week(self):
-        ref = next(ref for ref, (name, row, _) in self.close.records.items()
-                   if name == "clients/larkhall/bank/2026-11.csv" and row == "row 51")
+    def test_tillpoint_projects_from_market_date_and_rolls_past_bank_holiday(self):
+        tillpoint_refs = {
+            row: ref for ref, (name, row, content) in self.close.records.items()
+            if name == "clients/larkhall/bank/2026-11.csv" and "TILLPOINT SETTLEMENT" in content
+        }
         self.assertEqual(self.close.business_day(date(2026, 12, 26)), date(2026, 12, 29))
         for case in ("baseline", "steamline"):
+            third_market = self.by_id[f"{case}.week_03.receipts"]
             holiday_week = self.by_id[f"{case}.week_04.receipts"]
             following_week = self.by_id[f"{case}.week_05.receipts"]
             self.assertTrue(holiday_week["period"].endswith("2026-12-28"))
             self.assertTrue(following_week["period"].startswith("2026-12-29"))
-            self.assertNotIn(ref, holiday_week["sources"])
-            self.assertIn(ref, following_week["sources"])
+            self.assertIn(tillpoint_refs["row 51"], third_market["sources"])
+            self.assertNotIn(tillpoint_refs["row 76"], holiday_week["sources"])
+            self.assertIn(tillpoint_refs["row 76"], following_week["sources"])
+            for week in range(1, 6):
+                self.assertNotIn(tillpoint_refs["row 7"], self.by_id[f"{case}.week_{week:02}.receipts"]["sources"])

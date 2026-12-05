@@ -49,8 +49,22 @@ def _business_day(close, date_, direction=1):
     return date_
 
 
+def _weekday_occurrence(past, year, month):
+    first = date(year, month, 1)
+    offset = (past.weekday() - first.weekday()) % 7 + ((past.day - 1) // 7) * 7
+    return first + offset * DAY
+
+
 def _baseline(close, history, start, end):
     months = {(d.year, d.month) for d in (start + i * DAY for i in range((end - start).days + 1))}
+    tillpoint_sales = {}
+    for entry in close.entries[7]:
+        label, _, market_date = entry["label"].partition(" · ")
+        if label == "TillPoint fee":
+            for ref in entry["refs"]:
+                if "/bank/" in close.records[ref][0]:
+                    tillpoint_sales[ref] = day(market_date), entry["refs"][0]
+
     usd_bills = {}
     december_rate, rate_ref = close.rates[start.strftime("%Y-%m")]
     for supplier in ("MERIDIAN", "ALTIPLANO"):
@@ -77,6 +91,7 @@ def _baseline(close, history, start, end):
         for past, title, amount, ref in history:
             title = title.upper()
             direct_date = date(year, month, min(past.day, last))
+            sources = (ref,)
             if title.startswith("STOCKWELL ARCHES LTD RENT"):
                 direct_date = _business_day(close, date(year, month, 1))
             elif title.startswith("ALDERWAY BUSINESS FIN"):
@@ -87,21 +102,27 @@ def _baseline(close, history, start, end):
                 direct_date = _business_day(close, date(year, month, last), -1)
             elif title == "MONTHLY ACCOUNT FEE":
                 direct_date = date(year, month, last)
-            elif title.startswith(("STRIPE PAYMENTS", "TILLPOINT SETTLEMENT",
-                                  "CASH DEPOSIT BRANCH MARKET", "CARD 1234 BRIXTON MARKET PITCH")):
-                first = date(year, month, 1)
-                offset = (past.weekday() - first.weekday()) % 7 + ((past.day - 1) // 7) * 7
-                direct_date = first + offset * DAY
+            elif title.startswith("TILLPOINT SETTLEMENT"):
+                if ref not in tillpoint_sales:
+                    raise ValueError(f"Cannot project TillPoint settlement on {past} without a matched market date")
+                market_day, market_ref = tillpoint_sales[ref]
+                if (market_day.year, market_day.month) != (close.end.year, close.end.month):
+                    continue
+                projected_market = _weekday_occurrence(market_day, year, month)
+                if projected_market.month != month:
+                    continue
+                direct_date = close.business_day(projected_market)
+                sources = (ref, market_ref)
+            elif title.startswith(("STRIPE PAYMENTS", "CASH DEPOSIT BRANCH MARKET",
+                                  "CARD 1234 BRIXTON MARKET PITCH")):
+                direct_date = _weekday_occurrence(past, year, month)
                 if direct_date.month != month:
                     continue
-                if title.startswith("TILLPOINT SETTLEMENT"):
-                    market_day = direct_date - ((direct_date.weekday() - calendar.SATURDAY) % 7) * DAY
-                    direct_date = close.business_day(market_day)
             supplier = next((key for key in usd_bills if title.startswith(key)), None)
             if month == start.month and supplier is not None:
                 continue
             if start <= direct_date <= end:
-                flows.append(Flow(direct_date, amount, (ref,), "{0}.bank_amount"))
+                flows.append(Flow(direct_date, amount, sources, "{0}.bank_amount"))
     return flows
 
 
@@ -191,9 +212,10 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
     add("assumption.baseline", "Existing-business cash schedule", "November cash repeated", "text",
         history_refs, "Model assumption: copy November's cash lines monthly (including irregular cash other than "
         "the specified substitutions); rent on first business day, salaries on last business day, loan on next "
-        "business day from the 15th and PAYE from the 22nd. Move Stripe and market flows by weekday occurrence; "
-        "settle TillPoint on the first working day after the corresponding Saturday market. "
-        "other rows keep their day of month, clipped to month end. Dates use the pack bank-holiday calendar "
+        "business day from the 15th and PAYE from the 22nd. Move Stripe and other weekly market flows by weekday "
+        "occurrence. For TillPoint, repeat November market dates by Saturday occurrence and settle on the next "
+        "working day; do not repeat the receipt from the October market. Other rows keep their day of month, "
+        "clipped to month end. Dates use the pack bank-holiday calendar "
         "where a business-day rule applies. No separate debtor, VAT refund, or other balance-sheet recovery "
         "is added; the forecast is an illustrative run rate rather than a reconciled forward ledger.")
     add("assumption.launch", "Steamline first weekly delivery", launch.isoformat(), "date", [offer_ref],
