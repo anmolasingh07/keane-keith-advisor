@@ -142,16 +142,23 @@ INTENTS = [
 def _steamline(facts):
     keys = ["scenario.baseline.lowest_balance", "scenario.steamline.lowest_balance", "scenario.steamline.peak_cash_draw",
             "scenario.assumption.volume", "scenario.assumption.customer_terms", "scenario.assumption.price",
-            "scenario.steamline.extra_working_capital"]
+            "scenario.steamline.extra_working_capital", "scenario.steamline.lowest_date"]
     if any(k not in facts for k in keys):
         return None
-    t = ("Taking Steamline at {fact:scenario.assumption.volume} with payment {fact:scenario.assumption.customer_terms} after invoice "
-         "means paying for green coffee and bags weeks before Steamline pays you. At an illustrative "
+    t = ("Taking Steamline at {fact:scenario.assumption.volume} with payment {fact:scenario.assumption.customer_terms} "
+         "after invoice means paying for green coffee and bags weeks before Steamline pays you. At an illustrative "
          "{fact:scenario.assumption.price} the deal ties up as much as {fact:scenario.steamline.peak_cash_draw}. "
          "Your lowest bank balance in the next 13 weeks drops from {fact:scenario.baseline.lowest_balance} to "
-         "{fact:scenario.steamline.lowest_balance}, on " + _day(facts["scenario.steamline.lowest_date"]["value"]) + ". "
-         "On these numbers you stay above zero, but with very little headroom. Before you say yes, Fiona should "
-         "check the price, because Steamline has not quoted one, and whether shorter payment terms are possible.")
+         "{fact:scenario.steamline.lowest_balance}, on " + _day(facts["scenario.steamline.lowest_date"]["value"]) + ". ")
+    if "scenario.assumption.cash_buffer" in facts and facts["scenario.steamline.extra_working_capital"]["value"]:
+        t += ("That is below your minimum cash buffer of {fact:scenario.assumption.cash_buffer} (a month of rent, loan "
+              "and payroll), so you would need {fact:scenario.steamline.extra_working_capital} of extra working capital. ")
+    else:
+        t += "On these numbers you stay above your cash buffer. "
+    if "scenario.break_even_price" in facts:
+        t += "The deal covers its direct costs at any price above {fact:scenario.break_even_price}. "
+    t += ("Before you say yes, Fiona should check the price, because Steamline has not quoted one, and whether "
+          "shorter payment terms or a facility are possible.")
     return t
 
 

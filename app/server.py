@@ -112,6 +112,70 @@ def linkify(text, cited, fs):
     return text
 
 
+STEPS = [("Operating profit", ["operating_profit"]), ("Cafés paying later", ["debtors"]),
+         ("Stripe and market settlement", ["settlement"]), ("Suppliers and payroll timing", ["creditors"]),
+         ("VAT", ["vat_accrual", "vat_paid"]), ("Green coffee bought ahead", ["green_coffee"]),
+         ("FX and transfer fees", ["fx", "transfer_fees"]), ("Card spend timing", ["card"]),
+         ("Espresso grinder", ["capital_spend"]), ("Loan repayments", ["loan_interest", "loan_capital"]),
+         ("Items for Fiona to explain", ["london_direct_card", "okonjo_transfer", "market_float"])]
+
+
+def headline(out=OUT):
+    path = Path(out) / "headline.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def waterfall_steps(fs, out=OUT):
+    """Profit-to-cash steps for Sep-Nov. Uses headline.json's waterfall if the engine publishes one,
+    otherwise adds up the engine's monthly cash_bridge:<month>:<component> facts (each cited)."""
+    h = headline(out)
+    for key in ("profit_to_cash", "waterfall", "cash_waterfall"):
+        rows = h.get(key)
+        if isinstance(rows, dict):
+            rows = rows.get("steps")
+        if isinstance(rows, list) and rows and all(isinstance(r, dict) and "value" in r for r in rows):
+            return [(r.get("label", r.get("fact_id", "")), float(r["value"]), [r["fact_id"]] if r.get("fact_id") else
+                     list(r.get("facts", []))) for r in rows]
+    steps = []
+    for label, parts in STEPS:
+        ids = [k for k, f in fs.items() if (m := re.fullmatch(r"cash_bridge:\d{4}-\d{2}:([a-z_]+)", k)) and m[1] in parts
+               and narrator.is_number(f["value"])]
+        if ids:
+            steps.append((label, round(sum(fs[i]["value"] for i in ids), 2), sorted(ids)))
+    return steps
+
+
+def waterfall_html(fs):
+    steps = waterfall_steps(fs)
+    if not steps:
+        return ""
+    end = fs.get("cash_bridge.movement")
+    total = round(sum(v for _, v, _ in steps), 2)
+    rows, run = [], 0.0
+    lo = min(0.0, min(run := run + v for _, v, _ in steps) if steps else 0.0, end["value"] if end else 0)
+    run = 0.0
+    hi = max(max(abs(v) for _, v, _ in steps), sum(max(v, 0) for _, v, _ in steps))
+    width = 560
+    scale = width / (hi - lo or 1)
+    for label, v, ids in steps + ([("Change in bank balance", end["value"], ["cash_bridge.movement"])] if end else []):
+        final = label == "Change in bank balance"
+        start, stop = (0, v) if final or not rows else (run, run + v)
+        if not rows and not final:
+            start, stop = 0, v
+        x0, x1 = sorted((start, stop))
+        color = "#7a3e12" if final else "#3c8d5a" if v >= 0 else "#c0563b"
+        link = f'/fact?id={quote(ids[0])}' if len(ids) == 1 else f'/facts?ids={quote(",".join(ids))}'
+        rows.append(f'<tr><td style="width:230px"><a class=n href="{link}">{esc(label)}</a></td><td style="width:{width}px">'
+                    f'<div style="margin-left:{(x0 - lo) * scale:.0f}px;width:{max((x1 - x0) * scale, 2):.0f}px;height:18px;background:{color}"></div></td>'
+                    f'<td style="text-align:right;white-space:nowrap">{"+" if v > 0 else "−" if v < 0 else ""}£{abs(v):,.2f}</td></tr>')
+        if not final:
+            run = stop
+    check = ("" if not end or abs(total - end["value"]) < 0.01 else
+             f'<p class=bad>Steps add to £{total:,.2f}, not the bank change; the gap is for Fiona.</p>')
+    return ('<h2>From profit to cash, Sep–Nov</h2><div class=card><table>' + "".join(rows) + "</table>" + check +
+            '<p class=muted>Each bar adds up the engine\'s monthly bridge facts; click a label for the rows.</p></div>')
+
+
 def briefing_page(query):
     fs = facts()
     paras = narrator.briefing(fs)
@@ -119,6 +183,7 @@ def briefing_page(query):
     for i, p in enumerate(paras):
         body.append(f'<p class="{"lead" if i < 2 else ""}">{linkify(esc(p["text"]), p["facts"], fs)}</p>')
     body.append('<p class=muted>Click any number to see the rows and files it came from.</p>')
+    body.append(waterfall_html(fs))
     q = query.get("q", "")
     body.append('<div class=card><form action="/"><b>Ask about your business</b><br><br>'
                 f'<input type=text name=q value="{esc(q)}" placeholder="Should I take the Steamline deal?"> '
@@ -231,8 +296,17 @@ def steamline_page(query):
     for w, (b, s) in zip(weeks, vals):
         bars.append(f'<div class=base style="height:{max(b, 0) / top * 100:.0f}%" title="Week {w} baseline £{b:,.2f}"></div>'
                     f'<div style="height:{max(s, 0) / top * 100:.0f}%;margin-right:6px" title="Week {w} with Steamline £{s:,.2f}"></div>')
-    verdict = (f'<p class="lead bad">With these terms you run out of cash: you would need {v("scenario.steamline.total_funding_gap")} of funding.</p>'
-               if gap else '<p class="lead ok">With these terms the bank stays above zero, but check the headroom below.</p>')
+    extra = live.get("scenario.steamline.extra_working_capital", {}).get("value", 0)
+    if gap:
+        verdict = f'<p class="lead bad">With these terms the bank goes overdrawn: you would need {v("scenario.steamline.total_funding_gap")} of funding.</p>'
+    elif extra:
+        verdict = (f'<p class="lead bad">The bank stays above zero, but drops below the {v("scenario.assumption.cash_buffer")} minimum buffer: '
+                   f'you would need {v("scenario.steamline.extra_working_capital")} of extra working capital.</p>')
+    else:
+        verdict = '<p class="lead ok">With these terms the bank stays above the minimum cash buffer.</p>'
+    if "scenario.break_even_price" in live:
+        verdict += f'<p>Break-even price on direct costs: <b>{v("scenario.break_even_price")}</b>/kg.</p>'
+
     body = (f'<p class=muted>WHAT-IF · 13-week cash forecast from 1 Dec, rerun by the engine on every change</p><h1>Should Maya take Steamline?</h1>'
             f'<form class=card>Volume <input name=kg value="{esc(kg)}" size=6> kg/month &nbsp; Steamline pays after '
             f'<input name=days value="{esc(days)}" size=4> days &nbsp; Price £<input name=price value="{esc(price)}" size=5>/kg '
@@ -279,6 +353,9 @@ def changes_page(query):
 
 def facts_page(query):
     fs = facts()
+    if query.get("ids"):
+        wanted = query["ids"].split(",")
+        fs = {k: fs[k] for k in wanted if k in fs}
     rows = "".join(f'<tr><td><a class=n href="/fact?id={quote(k)}">{esc(k)}</a></td><td>{esc(f["label"])}</td>'
                    f'<td>{esc(narrator.fmt(f))}</td><td>{len(f["sources"])}</td></tr>' for k, f in fs.items()
                    if ":bank:" not in k and ".week_" not in k)

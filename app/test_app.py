@@ -52,7 +52,7 @@ class AppTest(unittest.TestCase):
         base = server.steamline_page({})
         worse = server.steamline_page({"kg": "2000", "days": "90", "price": "19.5"})
         self.assertIn(narrator.fmt(self.facts["scenario.steamline.lowest_balance"]), base)
-        self.assertIn("run out of cash", worse)
+        self.assertIn("overdrawn", worse)
         self.assertIn("Could not run", server.steamline_page({"kg": "-5"}))
 
 
