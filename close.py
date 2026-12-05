@@ -269,6 +269,19 @@ class Close:
                 continue
             if effective < self.start:
                 continue
+            missing_activity = []
+            for row, ref in items:
+                if row["balance_transaction_id"] not in self.activity:
+                    try:
+                        if self.start <= day(row["created"]) <= self.end:
+                            missing_activity.append(ref)
+                    except (TypeError, ValueError):
+                        self.flag("Unreadable Stripe activity date", "Check the sale or adjustment date on this payout row.", [ref])
+            if missing_activity:
+                self.flag("Payout rows missing from Stripe activity",
+                          f"{payout}: {len(missing_activity)} in-period rows are absent from the activity export. "
+                          "Get the missing activity before relying on Boxes 6 and 7; payout rows are not posted twice.",
+                          missing_activity)
             candidates = self.bank_candidates("STRIPE", effective - DAY, effective + 3 * DAY, net)
             matched = candidates[0][3] if len(candidates) == 1 and valid else None
             if matched:

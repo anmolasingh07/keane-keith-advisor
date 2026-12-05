@@ -77,6 +77,10 @@ class ReconciliationTests(unittest.TestCase):
             self.assertEqual(payout["net"], D("41"))
             titles = {item["title"] for item in result.issues.values()}
             self.assertTrue({"Unknown CSV layout", "Unmatched Stripe payout", "Unparsed attachment"} <= titles)
+            missing = next(item for item in result.issues.values()
+                           if item["title"] == "Payout rows missing from Stripe activity" and "po_test:" in item["detail"])
+            self.assertEqual(missing["refs"], [payout["rows"][0][1]])
+            self.assertEqual(result.return_boxes[5:7], self.draft.return_boxes[5:7])
             cash = next(item for item in result.issues.values() if item["title"] == "Market cash withdrawal")
             self.assertIn("stall change float", cash["detail"])
             self.assertTrue(any("transcripts/" in result.records[ref][0] for ref in cash["refs"]))
