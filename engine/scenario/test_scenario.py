@@ -1,0 +1,117 @@
+import json
+import unittest
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from engine.base import load_close, write_outputs
+from engine.scenario import Drivers, build_facts
+
+
+D = Decimal
+
+
+def index(facts):
+    return {fact["id"].removeprefix("scenario."): fact for fact in facts}
+
+
+class ScenarioPackTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.close = load_close("open")
+        cls.facts = build_facts(cls.close, Drivers(price_per_kg=D("19.50")))
+        cls.by_id = index(cls.facts)
+
+    def test_forecast_reconciles_13_weeks_and_cites_real_sources(self):
+        expected_keys = {"id", "label", "period", "value", "unit", "sources", "method"}
+        self.assertEqual(len(self.facts), len(self.by_id))
+        for fact in self.facts:
+            self.assertEqual(set(fact), expected_keys)
+            self.assertTrue(fact["sources"], fact["id"])
+            self.assertTrue(set(fact["sources"]) <= self.close.records.keys(), fact["id"])
+        opening = self.by_id["opening"]
+        self.assertEqual(opening["value"], D("20779.62"))
+        self.assertEqual(self.close.records[opening["sources"][0]][:2],
+                         ("clients/larkhall/bank/2026-11.csv", "row 77"))
+        self.assertEqual((opening["method"], opening["period"]), ("bank.month_end_balance", "2026-11"))
+        dec_bills = self.by_id["assumption.december_bills"]
+        self.assertIn("r1.gross / r2.usd_per_gbp", dec_bills["method"])
+        self.assertTrue(self.close.records[dec_bills["sources"][1]][0].endswith("exchange_rates_summary.csv"))
+        start = date(2026, 12, 1)
+        for case in ("baseline", "steamline"):
+            balance = opening["value"]
+            for week in range(1, 14):
+                prefix = f"{case}.week_{week:02}"
+                week_begin = start + timedelta(weeks=week - 1)
+                week_end = week_begin + timedelta(days=6)
+                balance += self.by_id[f"{prefix}.receipts"]["value"]
+                balance -= self.by_id[f"{prefix}.payments"]["value"]
+                self.assertEqual(self.by_id[f"{prefix}.closing"]["value"], balance)
+                self.assertEqual(self.by_id[f"{prefix}.closing"]["period"], f"{week_begin}/{week_end}")
+                self.assertLessEqual(self.by_id[f"{case}.lowest_balance"]["value"], balance)
+            low = date.fromisoformat(self.by_id[f"{case}.lowest_date"]["value"])
+            self.assertLessEqual(start, low)
+            self.assertLessEqual(low, date(2027, 3, 1))
+        scenario_gap = max(D(0), -self.by_id["steamline.lowest_balance"]["value"])
+        baseline_gap = max(D(0), -self.by_id["baseline.lowest_balance"]["value"])
+        self.assertEqual(self.by_id["steamline.extra_working_capital"]["value"],
+                         max(D(0), scenario_gap - baseline_gap))
+        with TemporaryDirectory() as path:
+            write_outputs(self.facts, [], out=path)
+            saved = json.loads((Path(path) / "facts.json").read_text())
+            self.assertEqual(index(saved)["opening"]["value"], 20779.62)
+
+    def test_steamline_dates_terms_and_costs(self):
+        values = {key: fact["value"] for key, fact in self.by_id.items()}
+        self.assertEqual(values["assumption.launch"], "2027-01-11")
+        self.assertEqual(values["assumption.volume"], D(1400))
+        self.assertEqual(values["assumption.customer_terms"], 60)
+        self.assertEqual(values["assumption.green_terms"], 30)
+        self.assertEqual(values["first_receipt_date"], "2027-03-12")
+        self.assertGreater(values["upfront_spend"], values["steamline.peak_cash_draw"])
+        for week in range(1, 14):
+            self.assertEqual(values[f"steamline.week_{week:02}.receipts"],
+                             values[f"baseline.week_{week:02}.receipts"])
+        green = (D(350) / D(".85") * 10 / D("1.3158")).quantize(D(".01"), rounding=ROUND_HALF_UP)
+        bags = (350 * D(".214") * D("1.20")).quantize(D(".01"), rounding=ROUND_HALF_UP)
+        self.assertEqual(values["steamline.week_11.payments"] - values["baseline.week_11.payments"],
+                         green + bags + D("9.50"))
+        quantities = [D(350)] * 7 + [D(280)]
+        cost = sum((quantity * 10 / D(".85") / D("1.3158")).quantize(D(".01"), rounding=ROUND_HALF_UP)
+                   + D("9.50") + quantity * D(".214") for quantity in quantities)
+        self.assertEqual(values["break_even_price"],
+                         (cost / sum(quantities)).quantize(D(".01"), rounding=ROUND_CEILING))
+
+    def test_driver_overrides_change_the_cash_flows(self):
+        def changed(price, kg, days):
+            return index(build_facts(self.close, Drivers(D(price), D(kg), days)))
+
+        fast = changed("19.50", "1400", 0)
+        expensive = changed("20.50", "1400", 0)
+        larger = changed("19.50", "2800", 0)
+        self.assertEqual(fast["first_receipt_date"]["value"], "2027-01-11")
+        week = "steamline.week_06.receipts"
+        expected = fast[week]["value"]
+        self.assertEqual(expensive[week]["value"] - expected, D(350))
+        self.assertEqual(larger[week]["value"] - expected, D(350) * D("19.50"))
+        with self.assertRaises(ValueError):
+            build_facts(self.close, Drivers(D("NaN")))
+
+    def test_tillpoint_projects_from_market_date_and_rolls_past_bank_holiday(self):
+        tillpoint_refs = {
+            row: ref for ref, (name, row, content) in self.close.records.items()
+            if name == "clients/larkhall/bank/2026-11.csv" and "TILLPOINT SETTLEMENT" in content
+        }
+        self.assertEqual(self.close.business_day(date(2026, 12, 26)), date(2026, 12, 29))
+        for case in ("baseline", "steamline"):
+            third_market = self.by_id[f"{case}.week_03.receipts"]
+            holiday_week = self.by_id[f"{case}.week_04.receipts"]
+            following_week = self.by_id[f"{case}.week_05.receipts"]
+            self.assertTrue(holiday_week["period"].endswith("2026-12-28"))
+            self.assertTrue(following_week["period"].startswith("2026-12-29"))
+            self.assertIn(tillpoint_refs["row 51"], third_market["sources"])
+            self.assertNotIn(tillpoint_refs["row 76"], holiday_week["sources"])
+            self.assertIn(tillpoint_refs["row 76"], following_week["sources"])
+            for week in range(1, 6):
+                self.assertNotIn(tillpoint_refs["row 7"], self.by_id[f"{case}.week_{week:02}.receipts"]["sources"])
