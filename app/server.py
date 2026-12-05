@@ -76,6 +76,19 @@ def close(reload=False):
     return _close
 
 
+_worked = None
+
+
+def records():
+    """Open-quarter records, then the closed Jun-Aug quarter's (cited by Ask answers about earlier months)."""
+    global _worked
+    from collections import ChainMap
+    if _worked is None:
+        from engine import base
+        _worked = base.load_close("worked")
+    return ChainMap(close().records, _worked.records)
+
+
 def data_root():
     return close().data
 
@@ -443,7 +456,7 @@ def sources_links(refs, limit=8):
 
 
 def record_rows(refs, fs, limit=200):
-    recs = close().records
+    recs = records()
     rows = []
     for r in refs[:limit]:
         if r in recs:
@@ -475,7 +488,7 @@ def fact_page(query):
 
 def source_page(query):
     ref = query.get("ref", "")
-    rec = close().records.get(ref)
+    rec = records().get(ref)
     if not rec:
         return None
     name, loc, text = rec
@@ -673,7 +686,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(parts.query).items()}
         if parts.path == "/file":
-            rec = close().records.get(query.get("ref", ""))
+            rec = records().get(query.get("ref", ""))
             path = (data_root() / rec[0]).resolve() if rec else None
             if not path or not path.is_file() or data_root().resolve() not in path.parents:
                 return self.send_error(HTTPStatus.NOT_FOUND)
