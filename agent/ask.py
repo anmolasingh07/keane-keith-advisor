@@ -536,8 +536,11 @@ def _draft(text, facts, ledger, mode):
         raise InvalidDraft("unknown figure IDs: " + ", ".join(unknown), unknown)
 
     def part(prose):
-        if ALTERED_FIGURE.search(prose):
-            raise InvalidDraft("do not add a sign, currency symbol or percent sign to a figure placeholder")
+        # The renderer formats every figure with its own unit and sign, so a model that writes
+        # "£{f1}", "-{f1}" or "{f1}%" is normalised instead of rejected; numbers still come only from ids.
+        prose = re.sub(r"[£$€+]\s*(\{f\d+\})", r"\1", prose)
+        prose = re.sub(r"[-−](\{f\d+\})", r"\1", prose)
+        prose = re.sub(r"(\{f\d+\})\s*%", r"\1", prose)
         rest = FIGURE.sub(" ", prose)
         if "{" in rest or "}" in rest:
             raise InvalidDraft("invalid figure placeholder; use {f1}, {f2}, …")
