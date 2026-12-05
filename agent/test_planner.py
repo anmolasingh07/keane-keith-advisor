@@ -89,6 +89,25 @@ class PlannerTest(unittest.TestCase):
         self.assertTrue(set(query_entry["sources"]) <= set(calc_entry["sources"]))
         self.assertIn(narrator.fmt(calc_entry), r["answer"]["text"])
 
+    def test_tax_paid_in_previous_months_is_answered_from_bank_records(self):
+        def respond(req, **kwargs):
+            messages = json.loads(req.data)["messages"]
+            if len(messages) == 1:
+                return blocks(call("query_tax", group_by="type", period="2026-06/2026-08"))
+            result = json.loads(messages[-1]["content"][0]["content"])
+            vat = next(g["id"] for g in result["groups"] if g["group"] == "VAT")
+            return draft("You paid {f1} to HMRC in Jun to Aug, of which {f2} was VAT.", [result["total"]["id"], vat])
+
+        self.http.side_effect = respond
+        r = self.answer("What is the tax paid in previous months?")
+        self.assertIn("query_tax", {tool["name"] for tool in self.request()["tools"]})
+        self.assertIn("query_tax", self.request()["system"])
+        self.assertEqual(r["source"], "claude")
+        self.assertTrue(r["verified"])
+        total = r["ledger"]["q.tax.type.2026-06_2026-08.total"]
+        self.assertTrue(total["sources"])
+        self.assertIn(narrator.fmt(total), r["answer"]["text"])
+
     def test_model_modes_and_missing_evidence(self):
         self.http.side_effect = [draft(), draft("BCI-5512 concerns Box 4.",
                                                cannot_establish=["December records are missing."],
