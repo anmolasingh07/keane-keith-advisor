@@ -25,7 +25,8 @@ esc = lambda v: html.escape(str(v), quote=True)  # noqa: E731
 _lock = threading.Lock()
 
 # Flags Fiona should see first, in this order (matched on key or title).
-FIRST = [r"vat-estimate", r"bank change|bank details", r"bluebell-bci-5512", r"embedded instructions", r"lcr-1247", r"okonjo", r"stripe dispute"]
+FIRST = [r"vat-estimate", r"bank change|bank details", r"embedded instructions", r"lcr-1247", r"okonjo", r"stripe dispute"]
+BLUEBELL_CORRECTION_FLAG = "advice_flags.bluebell-bci-5512-vat"
 
 
 # ---------- data ----------
@@ -373,7 +374,7 @@ def source_page(query):
 
 
 def fiona_page(query):
-    rows = flags()
+    rows = sorted(flags(), key=lambda f: f["key"] != BLUEBELL_CORRECTION_FLAG)
     show = query.get("show", "pending")
     counts = {st: sum(status(f["key"]) == st for f in rows) for st in ("pending", "accepted", "rejected")}
     tabs = "".join(f'<a class="{"on" if show == k else ""}" href="/fiona?show={k}#q">{label} · {counts.get(k, len(rows))}</a>'
