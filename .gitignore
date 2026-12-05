@@ -1,0 +1,5 @@
+/.venv/
+/data/
+/kk-larkhall.zip
+/review.sqlite3*
+__pycache__/
