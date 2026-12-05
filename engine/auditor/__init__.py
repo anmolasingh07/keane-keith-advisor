@@ -391,12 +391,21 @@ def _recompute(fact, sources, lookup, raw):
         if len(paths) != 1:
             raise ValueError("VAT payment check needs citations from one monthly bank file")
         path = paths.pop()
-        if path.parent.name != "bank" or path.stem != fact["period"]:
+        if path.parent.name != "bank" or path.suffix.lower() != ".csv" or path.stem != fact["period"]:
             raise ValueError("bank file does not match the VAT payment month")
-        return sum((min(Decimal(0), _field(Source(path, fields), "bank_amount"))
-                    for fields in raw.csv_rows(path).values()
-                    if fields["transaction_description"].strip().upper() == "HMRC VAT"
-                    and _iso_date(fields["transaction_date"])[:7] == fact["period"]), Decimal(0))
+        rows = raw.csv_rows(path, strict=True)
+        if not rows:
+            raise ValueError("bank statement has no transaction rows")
+        total = Decimal(0)
+        columns = ("transaction_date", "transaction_description", "credit_amount", "debit_amount")
+        for row, fields in rows.items():
+            if any(fields.get(column) is None for column in columns) or None in fields:
+                raise ValueError(f"incomplete or malformed bank statement row {row}")
+            month = _iso_date(fields["transaction_date"])[:7]
+            amount = _field(Source(path, fields), "bank_amount")
+            if fields["transaction_description"].strip().upper() == "HMRC VAT" and month == fact["period"]:
+                total += min(Decimal(0), amount)
+        return total
     if isinstance(method, str):
         if match := re.fullmatch(r"days:\s*(\d{4}-\d\d-\d\d)\s*-\s*(r[1-9]\d*\.date)(?:\s*#.*)?", method):
             if fact["unit"] != "days":
@@ -544,7 +553,7 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
         if not reasons:
             try:
                 verify(index)
-            except (KeyError, IndexError, TypeError, ValueError, OSError, ArithmeticError, SyntaxError, RecursionError) as error:
+            except READ_ERRORS + (ArithmeticError, SyntaxError, RecursionError) as error:
                 reasons.append(f"cannot recompute: {error}")
         if reasons:
             flags.append(_flag(fact_id, refs, reasons))

@@ -208,6 +208,27 @@ class AuditorTests(unittest.TestCase):
         no_vat = dict(vat, id="test.no-vat", period=month, value=0, sources=[bank])
         self.assertEqual(audit_facts([loan, principal, fee, vat, no_vat]), [])
 
+    def test_vat_paid_checks_file_level_bank_evidence(self):
+        file = "clients/larkhall/bank/2026-09.csv"
+        fact = dict(self.balances[0], id="test.vat-file", value=0, sources=["statement"], method="bank.vat_paid")
+        with TemporaryDirectory() as directory:
+            data = Path(directory)
+            records = data / "records.jsonl"
+            records.write_text(json.dumps({"id": "statement", "source": {"file": file}}) + "\n")
+            self.assertEqual(audit_facts([fact], data=self.close.data, records=records), [])
+
+            bank = data / file
+            bank.parent.mkdir(parents=True)
+            header = "Transaction Date,Transaction Description,Debit Amount,Credit Amount\n"
+            for content, reason in (("", "no transaction rows"), (header, "no transaction rows"),
+                                    (header + '01/09/2026,"open', "unexpected end of data"),
+                                    (header + "01/09/2026,HMRC VAT\n", "malformed bank statement row")):
+                with self.subTest(reason=reason, content=content):
+                    bank.write_text(content)
+                    flags = audit_facts([fact], data=data, records=records)
+                    self.assertEqual(len(flags), 1)
+                    self.assertIn(reason, flags[0]["detail"])
+
     def test_unit_economics_reads_pressmark_and_order_weight_and_stripe_fee(self):
         path = "clients/larkhall/price-lists/Pressmark_Price_List_2026_H2.pdf"
         price_ref = sha256(f"{path}:page 1".encode()).hexdigest()[:20]

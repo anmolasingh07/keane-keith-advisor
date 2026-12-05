@@ -16,13 +16,13 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 
-def _csv_rows(path):
+def _csv_rows(path, *, strict=False):
     raw = path.read_bytes()
     try:
         contents = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         contents = raw.decode("cp1252")
-    reader = csv.DictReader(io.StringIO(contents, newline=""))
+    reader = csv.DictReader(io.StringIO(contents, newline=""), strict=strict)
     headers = [re.sub(r"[^a-z0-9]+", "_", field.lower()).strip("_")
                for field in (reader.fieldnames or [])]
     if len(set(headers)) != len(headers):
