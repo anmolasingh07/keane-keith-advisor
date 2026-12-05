@@ -46,9 +46,9 @@ class CashBridgeTests(unittest.TestCase):
         self.assertFalse(any(":balance:" in flag["key"] for flag in self.bridge.flags))
         self.assertEqual(sum(self.value(period, "bank_movement") for period in expected), Decimal("-9299.09"))
 
-    def test_components_and_unexplained_cash_reconcile(self):
+    def test_components_reconcile_without_an_unexplained_line(self):
         keys = ("operating_profit", "debtors", "settlement", "creditors", "vat_accrual", "vat_paid",
-                "green_coffee", "fx", "transfer_fees", "card", "loan_interest", "loan_capital", "unexplained")
+                "green_coffee", "fx", "transfer_fees", "card", "loan_interest", "loan_capital")
         for period, loan_capital, fx, vat_paid in (
             ("2026-09", "-492.59", "-98.65", "0"),
             ("2026-10", "-495.63", "-270.96", "-1532.17"),
@@ -56,7 +56,7 @@ class CashBridgeTests(unittest.TestCase):
         ):
             with self.subTest(period=period):
                 total = sum(self.value(period, key) for key in keys)
-                for key in ("capital_spend", "market_float"):
+                for key in ("capital_spend", "market_float", "london_direct_card", "okonjo_transfer"):
                     if f"cash_bridge:{period}:{key}" in self.facts:
                         total += self.value(period, key)
                 self.assertEqual(total, self.value(period, "bank_movement"))
@@ -65,9 +65,24 @@ class CashBridgeTests(unittest.TestCase):
                 self.assertEqual(self.value(period, "vat_paid"), Decimal(vat_paid))
                 self.assertEqual(self.value(period, "stock"), "Not quantified")
         self.assertEqual(self.value("2026-09", "capital_spend"), Decimal("-4000"))
-        self.assertEqual(self.value("2026-10", "unexplained"), Decimal("-484"))
         self.assertEqual(self.value("2026-11", "market_float"), Decimal("-300"))
-        self.assertEqual(self.value("2026-11", "unexplained"), Decimal("0"))
+        self.assertFalse(any(key.endswith(":unexplained") for key in self.facts))
+
+    def test_october_review_lines_cite_their_bank_rows(self):
+        flags = {flag["key"]: flag for flag in self.bridge.flags}
+        for key, amount, row in (
+            ("london_direct_card", "-84.00", "row 7"),
+            ("okonjo_transfer", "-400.00", "row 38"),
+        ):
+            with self.subTest(key=key):
+                identifier = f"cash_bridge:2026-10:{key}"
+                fact = self.facts[identifier]
+                bank_ref = fact["sources"][0]
+                self.assertEqual(fact["value"], Decimal(amount))
+                self.assertEqual(self.bridge.records[bank_ref][:2], ("clients/larkhall/bank/2026-10.csv", row))
+                self.assertIn(bank_ref, flags[identifier]["sources"])
+                self.assertIn("Fiona:", flags[identifier]["detail"])
+        self.assertIn(self.close.notes["london-direct"], flags["cash_bridge:2026-10:london_direct_card"]["sources"])
 
     def test_every_fact_and_flag_resolves_to_evidence_without_mutating_shared_close(self):
         self.assertEqual(len(self.facts), len(self.bridge.facts))
