@@ -192,7 +192,7 @@ input[type=text]{border-radius:999px;padding:12px 20px}
 """
 CSS += charts.CSS
 
-NAV = [("/", "Briefing", "maya"), ("/dashboard", "Dashboard", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona")]
+NAV = [("/", "Overview", "maya"), ("/dashboard", "Dashboard", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona")]
 # /changes and /facts stay reachable by URL (audit trail) but are kept out of the menu.
 
 
@@ -443,7 +443,7 @@ def briefing_page(query):
     fs = facts()
     paras = narrator.briefing(fs)
     pending = sum(status(f["key"]) == "pending" for f in flags())
-    body = ['<div class=eyebrow>Monday briefing · Larkhall Coffee · Sep–Nov 2026</div>',
+    body = ['<div class=eyebrow>Monday overview · Larkhall Coffee · Sep–Nov 2026</div>',
             '<h1>Good morning, Maya. Sales are up, but cash is down.</h1>',
             '<p class=sub>Here is why, in plain English. Every figure is clickable and opens the rows it came from.</p>',
             '<div class=grid>',
@@ -474,7 +474,7 @@ def briefing_page(query):
     else:
         body.append(f'<div class="card empty">Fiona is reviewing {pending} items before they reach you. '
                     'Anything she approves will appear here.</div>')
-    return page("/", "Briefing", "".join(body))
+    return page("/", "Overview", "".join(body))
 
 
 def sources_links(refs, limit=8):
@@ -725,7 +725,7 @@ def login_page(query):
             "<div class=logo style='justify-content:center;font-size:20px'><i></i>Larkhall Advisor</div>"
             "<h1 style='margin-top:22px'>Who's signing in?</h1><p class=sub>Your finance manager, supervised by your accountant.</p>"
             "<div class=who2>"
-            + card("maya", "linear-gradient(135deg,#8a4b22,#c9884a)", ["Monday briefing", "Ask about your business", "Steamline what-if"])
+            + card("maya", "linear-gradient(135deg,#8a4b22,#c9884a)", ["Monday overview", "Ask about your business", "Steamline what-if"])
             + card("fiona", "linear-gradient(135deg,#2f5d50,#5c9a85)", ["Approval queue", "Ask in accountant mode", "What changed this week"])
             + "</div><p class=muted style='margin-top:26px'>Demo sign-in: no password or real accounts.</p></div></main></html>")
 
