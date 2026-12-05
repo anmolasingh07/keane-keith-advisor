@@ -1,6 +1,7 @@
 # Larkhall monthly P&L
 
-`engine.pnl.build()` returns `(facts, flags)` for the open quarter. Pass a shared
+`engine.pnl.run()` (also available as `build()`) returns `(facts, flags)` for the
+open quarter. The module is picked up by `python -m engine`. Pass a shared
 `Close` from `engine.base.load_close("open")` when combining modules; the caller
 passes the combined results to `engine.base.write_outputs`. This module doesn't
 write or overwrite any shared outputs.

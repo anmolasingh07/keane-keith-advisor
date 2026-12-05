@@ -1,9 +1,14 @@
 import csv
 from decimal import Decimal
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from engine import __main__ as runner
 from engine.base import load_close
-from engine.pnl import build
+from engine.pnl import build, run
 
 
 class LarkhallPNLTest(unittest.TestCase):
@@ -158,6 +163,16 @@ class LarkhallPNLTest(unittest.TestCase):
                 method = self.facts[prefix + metric]["method"]
                 self.assertTrue(method.startswith("calc: "), method)
                 self.assertIn(field, method)
+
+    def test_engine_runner_discovers_pnl(self):
+        self.assertIs(run, build)
+        producers = tuple(producer for producer in runner.PRODUCERS if producer[0] == "pnl")
+        with TemporaryDirectory() as directory, patch.object(runner, "PRODUCERS", producers):
+            runner.main(out=directory)
+            facts = json.loads((Path(directory) / "facts.json").read_text())
+            flags = json.loads((Path(directory) / "flags.json").read_text())
+        self.assertIn("pnl.2026-11.result", {fact["id"] for fact in facts})
+        self.assertIn("pnl.2026-10.bci-5512", {flag["key"] for flag in flags})
 
 
 if __name__ == "__main__":

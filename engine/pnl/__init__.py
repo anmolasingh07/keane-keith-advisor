@@ -301,3 +301,6 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
                  "Subtract total sourced costs from total sourced revenue, including Close's market hot-drinks VAT. This is not final accrual profit.",
                  deducted=expenses)
     return facts, flags
+
+
+run = build
