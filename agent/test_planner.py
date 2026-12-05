@@ -119,15 +119,13 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(r["answer"]["text"], "Market sales were £12.25.")
         self.assertEqual(r["rejected"], [])
 
-    def test_written_quantities_and_sign_changes_retry(self):
+    def test_written_quantities_retry_and_placeholder_symbols_are_normalised(self):
         self.http.side_effect = [
             draft("Market sales were twelve pounds."),
-            draft("Market sales were -{f1}.", ["market"]),
-            draft("Market sales were {f1}.", ["market"]),
+            draft("Market sales were -£{f1}.", ["market"]),
         ]
         r = self.answer()
         self.assertIn("model wrote unverified numbers: twelve", self.request(1)["messages"][-1]["content"])
-        self.assertIn("do not add a sign", self.request(2)["messages"][-1]["content"])
         self.assertEqual(r["answer"]["text"], "Market sales were £12.25.")
 
     def test_final_validator_blocks_and_retries(self):
