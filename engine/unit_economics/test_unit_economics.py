@@ -1,5 +1,6 @@
 import json
 import unittest
+from copy import copy
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -57,6 +58,24 @@ class UnitEconomicsTests(unittest.TestCase):
         self.assertEqual(gap["decision"], "pending")
         self.assertIn("net roasted weight", gap["detail"])
         self.assertEqual(sum("/exports/" in self.close.records[ref][0] for ref in gap["sources"]), 3)
+
+    def test_stripe_charge_without_description_only_excludes_that_charge(self):
+        ident, (row, ref) = next((ident, item) for ident, item in self.close.activity.items()
+                                if item[0]["reporting_category"] == "charge" and item[0]["fee"])
+        close = copy(self.close)
+        for replacement in ({k: v for k, v in row.items() if k != "description"},
+                            {**row, "description": None}):
+            with self.subTest(description=replacement.get("description", "(missing)")):
+                close.activity = {**self.close.activity, ident: (replacement, ref)}
+                facts, flags = build(close)
+                facts = {fact["id"]: fact for fact in facts}
+                gap = next(flag for flag in flags if flag["key"] == "unit_economics.stripe_weight_gap")
+                self.assertEqual(gap["sources"], [ref])
+                fees = facts["unit_economics.stripe.fees"]
+                self.assertNotIn(ref, fees["sources"])
+                original = self.by_key["stripe.fees"]
+                self.assertEqual(set(fees["sources"]), set(original["sources"]) - {ref})
+                self.assertEqual(facts["unit_economics.market.margin"], self.by_key["market.margin"])
 
     def test_outputs_keep_resolving_pack_refs(self):
         for output in self.facts + self.flags:

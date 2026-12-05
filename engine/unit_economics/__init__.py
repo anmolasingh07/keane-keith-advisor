@@ -99,28 +99,32 @@ def _packs(description, quantity=1):
 def _stripe(close, flags):
     packs = Counter()
     refs = []
-    missing = []
+    missing = set()
     charges = {entry["refs"][0] for entry in close.entries[6]
                if entry["rule"].startswith("Zero-rated beans; Stripe activity date")}
     for row, ref in close.activity.values():
         if ref not in charges or row["reporting_category"] != "charge":
             continue
-        counts = _packs(row["description"])
+        counts = _packs(row.get("description") or "")
         if not counts:
-            missing.append(ref)
+            missing.add(ref)
+            continue
         packs.update(counts)
         refs.append(ref)
     fees = D(0)
     for entry in close.entries[7]:
-        if entry["label"].startswith("Stripe fee · "):
+        if entry["label"].startswith("Stripe fee · ") and entry["refs"][0] not in missing:
             fees += entry["amount"]
             refs.append(entry["refs"][0])
+    unreadable = []
     for issue in close.issues.values():
         if issue["title"] in {"Unreadable Stripe activity", "Payout rows missing from Stripe activity"}:
-            missing.extend(issue["refs"])
-    if missing or not packs:
-        flags.append(_flag("stripe_weight_gap", "Stripe fee per kg incomplete", missing or refs,
+            unreadable.extend(issue["refs"])
+    if missing or unreadable or not packs:
+        flags.append(_flag("stripe_weight_gap", "Stripe fee per kg incomplete", sorted(missing) + unreadable or refs,
+                           "Charges without usable weight and their fees are excluded. "
                            "Maya: can you supply the missing Stripe activity and ordered bag weights?"))
+    if unreadable or not packs:
         return None
     return packs, fees, refs
 
@@ -277,7 +281,8 @@ def build(close: Close) -> tuple[list[Fact], list[Flag]]:
                            "Maya: what payment platform, if any, processes wholesale sales?"))
     _channel_facts(facts, flags, "stripe", "Stripe", _stripe(close, flags), packaging, roasted, guide,
                    "Sum posted Stripe activity fees including adjustment fees, divided by gross ordered kg "
-                   "from charge descriptions; refunds do not establish returned weight.")
+                   "from charge descriptions; omit unweighed charges and their fees. "
+                   "Refunds do not establish returned weight.")
     _channel_facts(facts, flags, "market", "Market beans (card only)", _market(close, flags),
                    packaging, roasted, guide,
                    "Allocate each posted TillPoint daily fee to bean card takings by revenue share, then "
