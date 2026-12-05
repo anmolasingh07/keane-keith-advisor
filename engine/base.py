@@ -1,0 +1,59 @@
+import json
+from decimal import Decimal
+from functools import cache
+from pathlib import Path
+from threading import Lock
+from typing import Literal, TypedDict
+
+from close import Close
+
+
+ROOT = Path(__file__).resolve().parents[1]
+Period = Literal["open", "worked"]
+_close_lock = Lock()
+
+
+class Fact(TypedDict):
+    id: str
+    label: str
+    period: str
+    value: Decimal | int | float | str
+    unit: str
+    sources: list[str]
+    method: str
+
+
+class Flag(TypedDict):
+    key: str
+    title: str
+    detail: str
+    refs: list[str]
+    priority: str
+    decision: str
+
+
+@cache
+def _load_close(data: Path, period: Period) -> Close:
+    return Close(data, period)
+
+
+def load_close(period: Period = "open", *, data: str | Path = ROOT / "data") -> Close:
+    with _close_lock:
+        return _load_close(Path(data).resolve(), period)
+
+
+def _json_value(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    raise TypeError(f"Unsupported output type: {type(value).__name__}")
+
+
+def write_outputs(facts: list[Fact], flags: list[Flag], *, out: str | Path = ROOT / "out") -> None:
+    files = {
+        name: json.dumps(rows, default=_json_value, allow_nan=False, indent=2) + "\n"
+        for name, rows in (("facts.json", facts), ("flags.json", flags))
+    }
+    folder = Path(out)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, content in files.items():
+        (folder / name).write_text(content, encoding="utf-8")
