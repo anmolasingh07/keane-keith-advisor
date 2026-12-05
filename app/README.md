@@ -6,9 +6,9 @@ python -m app             # http://127.0.0.1:8001
 python -m agent.watcher   # optional: reruns everything when a file lands in data/this-week/
 ```
 
-Optional: `export ANTHROPIC_API_KEY=...` lets Claude phrase answers in the ask box. Its text goes through the
-same number validator (`agent/narrator.py: validate`) and the checked template answer is shown if Claude
-writes any number that is not in `out/facts.json`.
+Optional: set `GEMINI_API_KEY` to use Gemini 2.5 Flash in the ask box. Set `LLM_PROVIDER=anthropic`
+and `ANTHROPIC_API_KEY` to use Claude instead. Python fills and verifies figures from engine facts
+and the question's calculation ledger; if the model is unavailable, the app shows a checked fallback.
 
 Screens:
 - **Maya's briefing** (`/`): why cash fell while sales grew, every figure links to its source rows; ask box; only

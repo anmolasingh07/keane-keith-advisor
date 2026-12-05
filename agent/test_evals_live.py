@@ -1,8 +1,9 @@
-"""Live evals: runs agent/evals.json through the ask agent with Claude and reports the pass rate.
+"""Live evals: runs agent/evals.json through the configured Ask provider and reports the pass rate.
 
 Expected figures are never typed into evals.json. Each is an expression over engine fact ids
 (out/facts.json), an engine scenario rerun, or close.py records, resolved when the test runs.
-Skipped without the provider key (ANTHROPIC_API_KEY, or GEMINI_API_KEY with LLM_PROVIDER=gemini). Needs EVALS_MIN_PASS (default 23) of the 25 cases to pass.
+Skipped without GEMINI_API_KEY, or ANTHROPIC_API_KEY when LLM_PROVIDER=anthropic.
+Needs EVALS_MIN_PASS (default 23) of the 25 cases to pass.
 """
 import fnmatch
 import json
@@ -120,8 +121,8 @@ def figures(r):
     return out
 
 
-PROVIDER = os.environ.get("LLM_PROVIDER", "anthropic").lower()
-KEY = "GEMINI_API_KEY" if PROVIDER == "gemini" else "ANTHROPIC_API_KEY"
+PROVIDER = ask.configured_provider()
+KEY = ask.PROVIDERS[PROVIDER][1]
 
 
 def answered_by_llm(r):

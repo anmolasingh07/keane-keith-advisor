@@ -1,4 +1,5 @@
 """App tests: each demo screen renders from real facts, numbers open their source rows, Fiona gates Maya."""
+import os
 import tempfile
 import unittest
 from decimal import Decimal
@@ -73,7 +74,7 @@ class AppTest(unittest.TestCase):
                 {"id": "d1", "value": str(value), "op": "sum", "input_ids": [base["id"]], "sources": [ref]},
                 {**total, "value": str(total["value"])},
             ],
-            "label": "Answered by Claude, 2 tool calls, all figures verified",
+            "label": "Answered by Gemini (gemini-2.5-flash), 2 tool calls, all figures verified",
         }
         for page, mode in ((server.briefing_page, "owner"), (server.fiona_page, "accountant")):
             with self.subTest(mode=mode), mock.patch.object(server.ask, "answer", return_value=response) as ask:
@@ -93,16 +94,24 @@ class AppTest(unittest.TestCase):
                 self.assertIn("Operation: sum", html)
                 self.assertIn(f'href="/source?ref={quote(ref)}"', html)
 
+    @mock.patch.dict(os.environ, clear=True)
     def test_ask_shows_unavailability_and_legacy_answers_remain_linked(self):
-        response = {"answer_template": "No verified answer.", "label": "Claude unavailable: <timeout>"}
-        self.assertIn("Claude unavailable: &lt;timeout&gt;", server.render_answer(response))
+        response = {"answer_template": "No verified answer.", "label": "Gemini unavailable: <timeout>"}
+        self.assertIn('class="check warn">Gemini unavailable: &lt;timeout&gt;', server.render_answer(response))
         base = self.facts["cash_bridge.movement"]
         response = {"answer": {"text": f"The bank fell {narrator.fmt(base)}.", "facts": [base["id"]]},
                     "facts": {base["id"]: base}, "source": "rules"}
         with mock.patch.object(server.ask, "answer", return_value=response):
             html = server.briefing_page({"q": "Why did my bank fall?"}).split('<div class="answer">', 1)[1]
-        self.assertIn("Claude unavailable:", html)
+        self.assertIn("Gemini unavailable:", html)
         self.assertIn('href="/fact?id=cash_bridge.movement"', html)
+
+    def test_ask_box_error_names_the_configured_provider(self):
+        for env, name in (({}, "Gemini"), ({"LLM_PROVIDER": "Anthropic"}, "Claude")):
+            with self.subTest(name=name), mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(server.ask, "answer", side_effect=RuntimeError):
+                    html = server.ask_box("/", {"q": "Why did my bank fall?"}, "owner", server.QUESTIONS)
+                self.assertIn(f'class="check warn">{name} unavailable:', html)
 
     def test_each_ask_box_has_four_clickable_suggestions(self):
         for page, path, question in ((server.briefing_page, "/", "What's my biggest driver of revenue?"),

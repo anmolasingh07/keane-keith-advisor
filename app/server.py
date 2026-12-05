@@ -275,7 +275,7 @@ def ask_box(path, query, mode, questions):
             response = ask.answer(q, mode)
         except Exception:
             response = {"answer": {"text": "No verified answer is available."},
-                        "label": "Claude unavailable: the answer service could not complete the request."}
+                        "label": ask.unavailable_label("the answer service could not complete the request.")}
         out.append(render_answer(response))
     out.append("</div>")
     return "".join(out)
@@ -366,12 +366,12 @@ def render_answer(r):
     if not label:
         if r.get("rejected"):
             reason = "the model draft did not pass figure verification."
-        elif r.get("source") == "claude":
+        elif r.get("source") in ("gemini", "claude"):
             reason = "the tool-call count was not provided."
         else:
-            reason = "no verified Claude response was provided."
-        label = f"Claude unavailable: {reason}"
-    check = "check warn" if label.startswith("Claude unavailable:") else "check"
+            reason = "no verified model response was provided."
+        label = ask.unavailable_label(reason)
+    check = "check warn" if label.partition(":")[0].endswith(" unavailable") else "check"
     tone = " refused" if r.get("refused") else ""
     return (f'<div class="answer{tone}"><div class=ph>Answer</div><p class=big>{answer}</p>'
             f'{evidence}{assumptions}{limitations}<div class="part fiona"><div class=ph>❓ Question for Fiona</div>'
