@@ -6,6 +6,6 @@
 | cash_bridge | Done: ties to bank to the penny |
 | receivables | Done: bank-matched overdue list, sheet-vs-bank flags |
 | unit_economics | Not started |
-| scenario | Not started |
+| scenario | Done: Steamline inputs, weekly funding model, 5 questions for Maya |
 | advice_flags | Not started |
 | auditor | Not started |
