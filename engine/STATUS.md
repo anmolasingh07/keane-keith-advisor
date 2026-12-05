@@ -4,7 +4,7 @@
 |---|---|
 | pnl | Not started |
 | cash_bridge | Done: ties to bank to the penny |
-| receivables | Not started |
+| receivables | Done: bank-matched overdue list, sheet-vs-bank flags |
 | unit_economics | Not started |
 | scenario | Not started |
 | advice_flags | Not started |
