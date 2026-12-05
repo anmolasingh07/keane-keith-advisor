@@ -36,11 +36,34 @@ class HeadlineTests(unittest.TestCase):
         assert_fact(bank["closing_balance"], "cash_bridge.closing", Decimal("20779.62"))
         assert_fact(bank["change"], "cash_bridge.movement", Decimal("-9299.09"))
 
-        causes = headline["cash_bridge_causes"]
-        self.assertEqual(len(causes), 3)
-        for row, key, amount in zip(causes, ("green-coffee", "staff", "operating"),
-                                    ("-60940.93", "-13500.00", "-11086.60")):
-            assert_fact(row, f"cash_bridge.payments.{key}", Decimal(amount))
+        lines = headline["cash_bridge_causes"]
+        self.assertEqual([(line["key"], line["value"]) for line in lines], [
+            ("operating_profit", Decimal("20695.32")),
+            ("debtors", Decimal("-7127.82")),
+            ("green_coffee", Decimal("-6106.08")),
+            ("capital_spend", Decimal("-4000.00")),
+            ("other_timing", Decimal("-12760.51")),
+            ("bank_change", Decimal("-9299.09")),
+        ])
+        self.assertEqual(sum(line["value"] for line in lines[:-1]), lines[-1]["value"])
+        self.assertEqual(lines[-1]["value"], bank["change"]["value"])
+        for line in lines:
+            cited = [by_id[fact_id] for fact_id in line["fact_ids"]]
+            self.assertTrue(cited)
+            self.assertEqual(line["value"], sum(fact["value"] for fact in cited))
+            self.assertEqual(line["sources"], list(dict.fromkeys(ref for fact in cited for ref in fact["sources"])))
+        for line in lines[:3]:
+            self.assertEqual(line["fact_ids"],
+                             [f"cash_bridge:2026-{month:02}:{line['key']}" for month in range(9, 12)])
+        self.assertEqual(lines[-1]["fact_ids"], ["cash_bridge.movement"])
+        self.assertEqual(headline["cash_bridge_sentence"],
+                         "Estimated operating profit was £20,695.32; after customer debtor timing (−£7,127.82), "
+                         "green coffee supplier timing (−£6,106.08), capital equipment cash outflow (−£4,000.00) "
+                         "and other timing (−£12,760.51), the bank balance fell by £9,299.09.")
+
+        without_capital_spend = [fact for fact in facts if fact["id"] != "cash_bridge:2026-09:capital_spend"]
+        with self.assertRaisesRegex(ValueError, "Headline profit-to-cash bridge does not reconcile"):
+            build_headline(without_capital_spend, flags)
 
         steamline = headline["steamline"]
         assert_fact(steamline["lowest_balance"], "scenario.steamline.lowest_balance", Decimal("2240.72"))
