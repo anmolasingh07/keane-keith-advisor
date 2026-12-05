@@ -1,0 +1,102 @@
+import csv
+from decimal import Decimal
+import unittest
+
+from engine.base import load_close
+from engine.pnl import build
+
+
+class LarkhallPNLTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.close = load_close("open")
+        facts, flags = build(cls.close)
+        cls.facts = {fact["id"]: fact for fact in facts}
+        cls.flags = {flag["key"]: flag for flag in flags}
+        cls.fact_count = len(facts)
+        cls.flag_count = len(flags)
+
+    def test_monthly_sales_exclude_vat_and_use_activity_dates(self):
+        expected = {
+            "2026-09": ("20568.00", "7788.00", "3627.07", "2951.16"),
+            "2026-10": ("20023.00", "8170.00", "4558.30", "3046.97"),
+            "2026-11": ("23302.00", "10468.00", "3653.05", "3135.26"),
+        }
+        for month, amounts in expected.items():
+            with self.subTest(month=month):
+                for channel, amount in zip(("wholesale", "stripe", "market", "export"), amounts):
+                    self.assertEqual(self.facts[f"pnl.{month}.revenue.{channel}"]["value"], Decimal(amount))
+                    direct = self.facts.get(f"pnl.{month}.direct_cost.{channel}")
+                    self.assertEqual(self.facts[f"pnl.{month}.contribution.{channel}"]["value"],
+                                     Decimal(amount) - (direct["value"] if direct else 0))
+                self.assertEqual(self.facts[f"pnl.{month}.revenue.total"]["value"], sum(map(Decimal, amounts)))
+
+        stripe = self.close.root / "stripe/balance_change_from_activity_2026-11.csv"
+        with stripe.open(newline="") as source:
+            activity = list(csv.DictReader(source))
+        black_friday = [row for row in activity if "2026-11-27" <= row["created"][:10] <= "2026-11-30"
+                        and row["reporting_category"] in {"charge", "refund"}]
+        self.assertTrue(black_friday)
+        source_rows = {
+            self.close.records[ref][2] for ref in self.facts["pnl.2026-11.revenue.stripe"]["sources"]
+        }
+        self.assertTrue({row["balance_transaction_id"] for row in black_friday} <= {
+            field.removeprefix("balance_transaction_id: ")
+            for record in source_rows for field in record.split("  ·  ")
+            if field.startswith("balance_transaction_id: ")
+        })
+
+    def test_monthly_costs_are_classified_and_missing_interest_is_not_zero(self):
+        for month, green in {"2026-09": "17058.31", "2026-10": "22372.29", "2026-11": "13992.56"}.items():
+            with self.subTest(month=month):
+                prefix = f"pnl.{month}."
+                self.assertEqual(self.facts[prefix + "cost.green_coffee"]["value"], Decimal(green))
+                self.assertEqual(self.facts[prefix + "cost.payroll"]["value"], Decimal("4500"))
+                self.assertEqual(self.facts[prefix + "cost.rent"]["value"], Decimal("2200"))
+                self.assertGreater(self.facts[prefix + "cost.packaging"]["value"], 0)
+                self.assertNotIn(prefix + "cost.loan_interest", self.facts)
+                self.assertTrue(self.flags[prefix + "cost.loan_interest"]["sources"])
+                recost = sum(self.facts[prefix + "cost." + kind]["value"] for kind in
+                             ("green_coffee", "packaging", "payroll", "rent", "other"))
+                self.assertEqual(self.facts[prefix + "cost.total"]["value"], recost)
+                self.assertEqual(self.facts[prefix + "result"]["value"],
+                                 self.facts[prefix + "revenue.total"]["value"] - recost)
+
+        evidence = [self.close.records[ref][0] for ref in self.facts["pnl.2026-09.cost.total"]["sources"]]
+        self.assertFalse(any("BE-4102" in file for file in evidence))
+        self.assertIn("pnl.2026-09.depreciation", self.flags)
+        self.assertIn("pnl.2026-10.bci-5512", self.flags)
+        self.assertTrue(any(flag["title"] == "Cost document not posted" for flag in self.flags.values()))
+
+    def test_sources_resolve_to_close_records(self):
+        self.assertEqual(len(self.facts), self.fact_count)
+        self.assertEqual(len(self.flags), self.flag_count)
+        for fact in self.facts.values():
+            self.assertTrue(fact["sources"], fact["id"])
+            self.assertLessEqual(set(fact["sources"]), self.close.records.keys(), fact["id"])
+        for flag in self.flags.values():
+            self.assertLessEqual(set(flag["sources"]), self.close.records.keys(), flag["key"])
+        for month in ("2026-09", "2026-10", "2026-11"):
+            export = self.facts[f"pnl.{month}.revenue.export"]
+            files = [self.close.records[ref][0] for ref in export["sources"]]
+            self.assertTrue(any("Dashline_Waybill" in path for path in files))
+            self.assertTrue(any(path.endswith("/exchange_rates_summary.csv") for path in files))
+
+    def test_recomputable_methods_use_their_cited_fields(self):
+        prefix = "pnl.2026-09."
+        for metric, field in {
+            "revenue.wholesale": ".net",
+            "revenue.stripe": ".gross",
+            "revenue.export": ".usd_per_gbp",
+            "cost.green_coffee": ".usd_per_gbp",
+            "cost.payroll": ".C",
+            "direct_cost.market": ".bank_amount",
+        }.items():
+            with self.subTest(metric=metric):
+                method = self.facts[prefix + metric]["method"]
+                self.assertTrue(method.startswith("calc: "), method)
+                self.assertIn(field, method)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,26 @@
+# Larkhall monthly P&L
+
+`engine.pnl.build()` returns `(facts, flags)` for the open quarter. Pass a shared
+`Close` from `engine.base.load_close("open")` when combining modules; the caller
+passes the combined results to `engine.base.write_outputs`. This module doesn't
+write or overwrite any shared outputs.
+
+Sales use invoice tax points, Stripe activity dates (not payout dates) and market
+trading days. Shared expenses are reported by cost type, not allocated to channels.
+Channel revenue after directly traced costs is not a fully costed channel margin.
+
+The result is provisional. Green coffee and packaging are purchases, not
+stock-adjusted COGS. The workbook provides gross wages and loan repayments, but
+not employer on-costs or the schedule's interest split. The latter isn't
+available as a `Close.records` reference, so interest is flagged and omitted
+rather than reported as zero or inferred from a bank debit. Other flagged gaps
+include unsupported card spends, insurance accrual, and depreciation.
+
+Fact methods use the auditor's `calc:` grammar when it can express the
+calculation. Market revenue uses Close's hot-drinks VAT rule, whose VAT fraction
+is not a field of any cited record; the grammar cannot express this constant.
+Market revenue and totals that depend on it retain their documented method but
+will be flagged by the auditor until that calculation is supported.
+
+After installing the requirements and extracting the real pack per the root
+README, run `python -m unittest engine.pnl.test_pnl`.
