@@ -1,5 +1,7 @@
 import argparse
 import html
+import os
+import re
 import secrets
 import sqlite3
 from http import HTTPStatus
@@ -221,6 +223,9 @@ class Workspace:
     def __init__(self, data, database):
         self.data = data.resolve()
         self.database = database
+        self.allowed_hosts = {"localhost", "127.0.0.1"} | {
+            value.strip().lower() for value in os.getenv("ALLOWED_HOSTS", "").split(",") if value.strip()
+        }
         self.csrf = secrets.token_urlsafe(32)
         self.cache = {}
         self.lock = Lock()
@@ -249,6 +254,14 @@ class Workspace:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def check_host(self):
+        hosts = self.headers.get_all("Host", [])
+        match = re.fullmatch(r"([a-zA-Z0-9.-]+)(?::[0-9]+)?", hosts[0]) if len(hosts) == 1 else None
+        if match and match[1].lower() in self.server.workspace.allowed_hosts:
+            return True
+        self.send_error(HTTPStatus.FORBIDDEN, "Host not allowed")
+        return False
+
     def send(self, body, kind="text/html; charset=utf-8", filename=None):
         if isinstance(body, str):
             body = body.encode()
@@ -263,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if not self.check_host():
+            return
         parts = urlsplit(self.path)
         if parts.path == "/style.css":
             self.send((HERE / "style.css").read_bytes(), "text/css; charset=utf-8")
@@ -321,6 +336,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(body)
 
     def do_POST(self):
+        if not self.check_host():
+            return
         if self.path != "/decision":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
