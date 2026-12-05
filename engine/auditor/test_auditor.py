@@ -105,6 +105,9 @@ class AuditorTests(unittest.TestCase):
                                                 if key != "location"}) for row in till]
         self.assertEqual(_market([*without_location, cash], "market_net"), entry["amount"])
         self.assertEqual(_market([till[0], *without_location[1:], cash], "market_net"), entry["amount"])
+        another_export = replace(without_location[0], path=till[0].path.with_name("other-market.csv"))
+        with self.assertRaisesRegex(ValueError, "cannot determine a single market"):
+            _market([another_export, *without_location[1:], cash], "market_net")
 
     def test_market_matches_incoming_tillpoint_with_main_bank_and_cash_tin(self):
         raw = RawSources(self.close.data)

@@ -98,14 +98,19 @@ def _market(sources, kind):
     card = hot_card = cash = Decimal(0)
     market_dates = set()
     market_names = set()
+    exports = set()
+    unlabeled = False
     clients = set()
     cash_sources = []
     for source in sources:
         fields = source.fields
         if "net_sales" in fields:
             market_dates.add(_date(_field(source, "date")))
+            exports.add(source.path)
             if location := (fields.get("location") or "").strip():
                 market_names.add(location)
+            else:
+                unlabeled = True
             clients.add(_market_client(source.path))
             gross = _number(_field(source, "net_sales"))
             card += gross
@@ -117,6 +122,8 @@ def _market(sources, kind):
             cash_sources.append(source)
     if len(market_dates) != 1 or len(market_names) > 1 or len(clients) != 1 or len(cash_sources) > 1:
         raise ValueError("market calculation needs one market and day's TillPoint rows and at most one cash source")
+    if unlabeled and (len(exports) != 1 or next(iter(clients)).name != "larkhall"):
+        raise ValueError("cannot determine a single market for unlabeled TillPoint rows")
     if kind in {"market_fee", "market_bean_fee"}:
         if cash_sources:
             raise ValueError("market fee calculation accepts only TillPoint item rows")

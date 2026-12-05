@@ -40,7 +40,7 @@ The calculator supports `+`, `-`, `*`, `/`, `abs(x)`, `min(x, ...)`,
 that share to pence, and subtracts one sixth of gross hot-drinks sales
 rounded to pence. The cash-tin row must name the market and match its day;
 the Brixton bank deposit must match its expected bank date. TillPoint rows
-without Location use the Larkhall Saturday market; incoming Larkhall exports
+without Location must come from a single Larkhall export; incoming Larkhall exports
 can cite the main Larkhall statement or cash-tin workbook. Use one call per
 market day in totals, e.g.
 `calc: market_net(r1, r2) + market_net(r3, r4) - r5.bank_amount`.
