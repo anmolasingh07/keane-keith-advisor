@@ -115,6 +115,46 @@ class QueryTest(unittest.TestCase):
         text = "Wholesale is %s, %s of sales." % (narrator.fmt(ledger.get(top)), narrator.fmt(share))
         self.assertEqual(narrator.validate(text, self.facts, ledger), [])
 
+    def test_tax_paid_by_type_and_month_covers_both_quarters(self):
+        ledger = {}
+        r = query.query_tax(ledger=ledger)
+        hmrc = [a for dt, t, a, _ in self.close.bank if "HMRC" in t.upper() and self.close.start <= dt <= self.close.end]
+        self.assertEqual(d(r["total"]["value"]), -sum(hmrc))
+        by = {g["group"]: d(g["value"]) for g in r["groups"]}
+        self.assertEqual(by["VAT"], -d(str(self.facts["cash_bridge.one-offs.vat-q2"]["value"])))
+        self.assertEqual(set(by), {"VAT", "PAYE and NIC"})
+        for g in r["groups"]:
+            self.assert_derived(ledger, g["id"])
+        worked = load_close("worked")
+        prior = query.query_tax("month", "2026-06/2026-08", ledger)
+        self.assertNotIn("cannot_establish", prior)
+        self.assertEqual(d(prior["total"]["value"]), -sum(
+            a for dt, t, a, _ in worked.bank if "HMRC" in t.upper() and worked.start <= dt <= worked.end))
+        self.assertTrue(all(ref in worked.records for ref in ledger[prior["total"]["id"]]["sources"]))
+        both = query.query_tax("month", "2026-06/2026-11")
+        self.assertEqual(d(both["total"]["value"]), d(r["total"]["value"]) + d(prior["total"]["value"]))
+        self.assertEqual(len(both["groups"]), 6)
+        self.assertIn("2026-05", query.query_tax(period="2026-05")["cannot_establish"])
+
+    def test_bank_plain_words_find_bank_descriptions(self):
+        tax = query.query_bank("tax")
+        self.assertIn("HMRC", tax["matched_terms"])
+        self.assertEqual(tax["totals"]["money_out"]["value"], query.query_tax()["total"]["value"])
+        rent = query.query_bank("rent", "2026-06-01", "2026-11-30", "out")
+        self.assertEqual(rent["count"]["value"], 6)
+        self.assertNotIn("cannot_establish", rent)
+        self.assertIn("cannot_establish", query.query_bank("rent", "2026-01-01"))
+
+    def test_prior_quarter_sales_and_costs_match_the_worked_close(self):
+        worked = load_close("worked")
+        sales = query.query_sales("channel", "2026-06/2026-08")
+        self.assertEqual(d(sales["total"]["value"]), sum(e["amount"] for e in worked.entries[6]))
+        costs = query.query_costs("category", "2026-06/2026-08")
+        self.assertEqual(d(costs["total"]["value"]), sum(e["amount"] for e in worked.entries[7]))
+        r = query.query_sales("month", "2026-05/2026-11")
+        self.assertEqual(len(r["groups"]), 6)
+        self.assertIn("2026-05", r["cannot_establish"])
+
     def test_list_fact_groups_and_synonym_search(self):
         groups = {g["group"] for g in query.list_fact_groups(self.facts)}
         self.assertTrue({"pnl.revenue", "cash_bridge.movement"} <= groups)
@@ -122,6 +162,8 @@ class QueryTest(unittest.TestCase):
         self.assertTrue(all("revenue" in f"{h} {self.facts[h]['label']}".lower() for h in hits[:5]), hits)
         hits = [h["id"] for h in query.search(self.facts, "who owes me money")]
         self.assertTrue(hits[0].startswith("receivables."), hits)
+        hits = [h["id"] for h in query.search(self.facts, "how much tax did we pay in previous months")]
+        self.assertTrue(any("vat" in h for h in hits[:3]), hits)
         hits = [h["id"] for h in ask.search_facts(self.facts, "what did we spend")]
         self.assertTrue(any(".cost." in h for h in hits), hits)
 

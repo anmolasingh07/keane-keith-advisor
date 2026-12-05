@@ -106,8 +106,9 @@ def forecast(live, buffer):
     labels = (f'<text x={W - R + 8} y="{sy(base[-1]) + 4:.1f}" class=lab style="fill:{MUTED}">Without {gbp(base[-1], short=True)}</text>'
               f'<text x={W - R + 8} y="{sy(with_[-1]) + 4:.1f}" class=lab style="fill:{SERIES[0]}">With {gbp(with_[-1], short=True)}</text>'
               f'<text x="{sx(k):.1f}" y="{sy(with_[k]) + 22:.1f}" text-anchor=middle class=call style="fill:{BAD}">Lowest week {gbp(with_[k], short=True)}</text>')
+    dashed = 'stroke-dasharray="6 4"'
     svg = (f'<svg class=viz viewBox="0 0 {W} {H}" role=img aria-label="13-week bank forecast with and without Steamline">'
-           f'{grid}{zone}<path d="{gapfill}" fill="{SERIES[0]}" opacity=.12 />{line(base, OTHER, 2, "stroke-dasharray=\"6 4\"")}'
+           f'{grid}{zone}<path d="{gapfill}" fill="{SERIES[0]}" opacity=.12 />{line(base, OTHER, 2, dashed)}'
            f'{line(with_, SERIES[0], 2.6)}{dots}{xs}{labels}</svg>')
     return ('<div class="card chapter"><div class=eyebrow>13-week forecast</div><h2>Where the bank goes, week by week</h2>'
             '<p class=lead>The shaded wedge is the cash the deal ties up: you buy and roast beans weeks before Steamline pays. '

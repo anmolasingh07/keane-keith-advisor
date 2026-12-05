@@ -46,6 +46,8 @@ def fmt(fact):
             return f"{value:,.2f}%"
         if unit == "fraction":
             return f"{value * 100:,.2f}%"
+        if unit in ("count", "items", "units") and float(value).is_integer():
+            return f"{int(value):,} {unit if unit != 'count' else ''}".strip()
         return f"{value:,.2f} {unit}".strip()
     if not is_number(value):
         return str(value)
