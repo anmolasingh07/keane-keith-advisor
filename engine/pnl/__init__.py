@@ -117,7 +117,8 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
             row = Row(entry["amount"], refs[:1], "{0}.gross")
         elif entry["label"].startswith("Saturday market · "):
             month, channel = _period(entry["label"].rsplit(" · ", 1)[1]), "market"
-            row = Row(entry["amount"], refs, None)
+            arguments = ", ".join(f"{{{i}}}" for i in range(len(refs)))
+            row = Row(entry["amount"], refs, f"market_net({arguments})")
         elif folder == "sales-invoices":
             month = _document_period(content)
             channel = "export" if "Halfmoon Coffee Bar" in content else "wholesale"
