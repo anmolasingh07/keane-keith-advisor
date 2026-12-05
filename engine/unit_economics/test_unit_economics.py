@@ -1,0 +1,72 @@
+import json
+import unittest
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from engine.base import load_close, write_outputs
+from engine.unit_economics import build
+
+
+D = Decimal
+
+
+class UnitEconomicsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.close = load_close()
+        cls.facts, cls.flags = build(cls.close)
+        cls.by_key = {fact["id"].removeprefix("unit_economics."): fact for fact in cls.facts}
+        cls.flags_by_key = {flag["key"].removeprefix("unit_economics."): flag for flag in cls.flags}
+
+    def test_green_bills_and_hmrc_rates(self):
+        green = self.by_key["green_coffee"]
+        self.assertEqual(green["value"], D("7.34"))
+        self.assertEqual(self.by_key["roasted_coffee"]["value"], D("8.64"))
+        loss = self.by_key["roast_weight_loss"]
+        self.assertEqual((loss["value"], loss["unit"]), (D(15), "%"))
+        self.assertIn("not measured", loss["method"])
+        sources = [self.close.records[ref] for ref in green["sources"]]
+        self.assertEqual(sum("/bills/" in path for path, _, _ in sources), 9)
+        self.assertEqual(sum("/exchange_rates/" in path for path, _, _ in sources), 3)
+        self.assertEqual(self.by_key["wholesale_guide"]["value"], D("19.50"))
+
+    def test_channel_contribution_at_the_same_price(self):
+        expected = {
+            "wholesale": ("0.18", "0.00", "10.68"),
+            "stripe": ("0.26", "0.72", "9.88"),
+            "market": ("0.37", "0.72", "9.77"),
+        }
+        for channel, values in expected.items():
+            with self.subTest(channel=channel):
+                for part, value in zip(("packaging", "fees", "margin"), values):
+                    fact = self.by_key[f"{channel}.{part}"]
+                    self.assertEqual(fact["value"], D(value))
+                margin = self.by_key[f"{channel}.margin"]
+                self.assertTrue(any("Pressmark_Price_List_2026_H2.pdf" in self.close.records[ref][0]
+                                    for ref in margin["sources"]))
+        self.assertIn("stripe.packaging_gap", self.flags_by_key)
+        self.assertIn("two priced 250 g bags", self.by_key["stripe.packaging"]["method"])
+
+    def test_export_does_not_equate_shipped_and_roasted_weight(self):
+        self.assertNotIn("export.margin", self.by_key)
+        fees = self.by_key["export.fees_gross_proxy"]
+        self.assertEqual((fees["value"], fees["unit"]), (D("0.04"), "GBP/gross kg"))
+        self.assertEqual(self.by_key["export.margin_ceiling_estimate"]["value"], D("10.64"))
+        gap = self.flags_by_key["export_net_weight_gap"]
+        self.assertEqual(gap["decision"], "pending")
+        self.assertIn("net roasted weight", gap["detail"])
+        self.assertEqual(sum("/exports/" in self.close.records[ref][0] for ref in gap["sources"]), 3)
+
+    def test_outputs_keep_resolving_pack_refs(self):
+        for output in self.facts + self.flags:
+            self.assertTrue(output["sources"])
+            for ref in output["sources"]:
+                path, locator, _ = self.close.records[ref]
+                self.assertTrue((self.close.data / path).is_file())
+                self.assertTrue(locator)
+        with TemporaryDirectory() as directory:
+            write_outputs(self.facts, self.flags, out=directory)
+            out = Path(directory)
+            self.assertEqual(json.loads((out / "facts.json").read_text(), parse_float=D), self.facts)
+            self.assertEqual(json.loads((out / "flags.json").read_text()), self.flags)
