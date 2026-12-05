@@ -94,8 +94,9 @@ expressed as dated flows and verified inputs, not prose or the reported
 forecast output as its own evidence. An expression can end with a
 Python-style `# explanation`. The auditor never executes method strings as
 code or accepts arbitrary numeric literals as calculated results.
-Standalone `date(...)` and `zero()` are not valid methods; use a cited
-field or declared assumption instead. Multiple refs resolving to the same
+`date(...)` and `zero()` must match a date or explicit numeric zero in a
+cited field, including inside a larger calculation. Use a cited field
+directly or `assumption: rN.field` for a declared model input. Multiple refs resolving to the same
 raw file and locator are flagged before any arithmetic runs.
 
 The auditor uses Close only as a location index and opens the actual

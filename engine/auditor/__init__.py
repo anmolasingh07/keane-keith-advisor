@@ -275,6 +275,17 @@ def _evaluate_arithmetic(node, evaluate):
     return values[0]
 
 
+def _evidenced_literal(sources, expected, normalize):
+    for source in sources:
+        for value in source.fields.values():
+            try:
+                if normalize(value) == expected:
+                    return expected
+            except (ArithmeticError, TypeError, ValueError):
+                continue
+    raise ValueError("date() or zero() literal requires a matching cited field; use assumption: for declared inputs")
+
+
 def _calculate(node, sources, lookup):
     def evaluate(expr):
         return _calculate(expr, sources, lookup)
@@ -288,7 +299,7 @@ def _calculate(node, sources, lookup):
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
         operation = node.func.id
         if operation == "zero" and not node.args:
-            return Decimal(0)
+            return _evidenced_literal(sources, Decimal(0), _number)
         if operation == "count" and not node.args:
             return Decimal(len(sources))
         if operation in {"market_net", "market_vat", "market_fee", "market_bean_fee"} and node.args:
@@ -362,7 +373,8 @@ def _calculate(node, sources, lookup):
             if operation == "fact":
                 return lookup(_literal(arg))
             if operation == "date":
-                return date.fromisoformat(_literal(arg)).isoformat()
+                expected = date.fromisoformat(_literal(arg)).isoformat()
+                return _evidenced_literal(sources, expected, _iso_date)
             if operation == "sum" and isinstance(arg, ast.Name):
                 return sum((_number(_field(source, arg.id)) for source in sources), Decimal(0))
             if operation == "iso_date":
@@ -423,10 +435,6 @@ def _recompute(fact, sources, lookup, raw):
             return _calculate(ast.parse(match[1], mode="eval").body, sources, lookup)
         if method.startswith("calc:"):
             tree = ast.parse(method.removeprefix("calc:").strip(), mode="eval")
-            node = tree.body
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in {"date", "zero"}):
-                raise ValueError("standalone literals require a cited field or the assumption form")
             return _calculate(tree.body, sources, lookup)
     raise ValueError(f"unsupported method {method!r}")
 

@@ -6,6 +6,7 @@ from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -130,6 +131,7 @@ class AuditorTests(unittest.TestCase):
                      value=60, unit="days", sources=[offer_ref], method="calc: r1.offer_terms")
         volume = dict(terms, id="test.volume", value=1400, unit="kg/month", method="calc: r1.offer_kg")
         receipt = dict(terms, id="test.receipt", value="2027-03-12", unit="date",
+                       sources=[offer_ref, "inputs"],
                        method='calc: add_days(next_annual(r1.offer_launch, date("2026-12-01")), fact("test.terms"))')
         green_ref = ref_for("meridian_green_coffee_MGC-2026-1116.pdf")
         green = dict(terms, id="test.green", value=Decimal("10"), unit="USD/kg",
@@ -139,20 +141,35 @@ class AuditorTests(unittest.TestCase):
         bag = dict(green, id="test.bag", value=Decimal(".214"), unit="GBP/bag",
                    sources=[ref_for("pressmark_packaging_PM-2026-1018.pdf")],
                    method="calc: r1.bag_price / r1.bag_size")
-        self.assertEqual(audit_facts([receipt, terms, volume, green, green_terms, bag]), [])
-        self.assertEqual(len(audit_facts([receipt, dict(terms, value=61)])), 2)
+        with TemporaryDirectory() as directory:
+            data, records = self.literal_evidence(directory, {"start": "2026-12-01"})
+            self.assertEqual(audit_facts([receipt, terms, volume, green, green_terms, bag], data=data, records=records), [])
+            self.assertEqual(len(audit_facts([receipt, dict(terms, value=61)], data=data, records=records)), 2)
 
     def test_scenario_cash_minimum_first_date_gap_and_break_even(self):
         opening = self.balances[-1]
         flow = 'flow(date("2026-12-02"), -fact("test.bank.2026-11"))'
         expression = 'fact("test.bank.2026-11"), date("2026-12-01"), date("2026-12-03"), ' + flow
-        low = dict(opening, id="test.low", method=f"calc: cash_min({expression})", value=0)
+        low = dict(opening, id="test.low", method=f"calc: cash_min({expression})", value=0,
+                   sources=[*opening["sources"], "inputs"])
         low_date = dict(low, id="test.low-date", method=f"calc: cash_min_date({expression})",
                         value="2026-12-02", unit="date")
         gap = dict(low, id="test.gap", method='calc: positive(-fact("test.low"))')
         break_even = dict(low, id="test.break-even", method='calc: ceil_penny(fact("test.low") / count())',
                           unit="GBP/kg")
-        self.assertEqual(audit_facts([low_date, gap, break_even, low, opening]), [])
+        with TemporaryDirectory() as directory:
+            data, records = self.literal_evidence(directory, {"start": "2026-12-01", "end": "2026-12-03",
+                                                              "flow_date": "2026-12-02"})
+            self.assertEqual(audit_facts([low_date, gap, break_even, low, opening], data=data, records=records), [])
+
+    def literal_evidence(self, directory, inputs):
+        data = Path(directory)
+        for name in ("clients", "worked-examples", "reference", "this-week"):
+            copytree(self.close.data / name, data / name)
+        (data / "inputs.json").write_text(json.dumps(inputs), encoding="utf-8")
+        records = data / "records.jsonl"
+        records.write_text('{"id":"inputs","source":{"file":"inputs.json"}}\n', encoding="utf-8")
+        return data, records
 
     def test_readable_ingest_sources_survive_close_failure_and_check_assumptions_exactly(self):
         with TemporaryDirectory() as directory:
@@ -174,22 +191,30 @@ class AuditorTests(unittest.TestCase):
             self.assertIn("pack folder missing", flags[0]["detail"])
             self.assertIn("19.51", flags[1]["detail"])
 
-    def test_standalone_literals_and_aliases_of_one_raw_row_are_flagged(self):
+    def test_literals_require_matching_evidence_even_when_nested_and_aliases_are_flagged(self):
         base = self.balances[0]
-        literal_date = dict(base, id="test.literal-date", value="2026-09-30", unit="date",
-                            method='calc: date("2026-09-30")')
+        literal_date = dict(base, id="test.literal-date", value="2026-10-01", unit="date",
+                            method='calc: date("2026-10-01")')
         literal_zero = dict(base, id="test.literal-zero", value=0, method="calc: zero()")
+        nested_date = dict(literal_date, id="test.nested-date",
+                           method='calc: iso_date(date("2026-10-01"))')
+        nested_zero = dict(literal_zero, id="test.nested-zero", method="calc: abs(zero())")
+        supported_date = dict(literal_date, id="test.supported-date", value="2026-09-30",
+                              method='calc: date("2026-09-30")')
+        supported_zero = dict(literal_zero, id="test.supported-zero", sources=["inputs"])
         filename, locator, _ = self.close.records[base["sources"][0]]
         repeated = dict(base, id="test.repeated", sources=[*base["sources"], "alias"],
                         method="calc: sum(bank_amount)", value=Decimal("-17"))
         with TemporaryDirectory() as directory:
-            records = Path(directory) / "records.jsonl"
-            records.write_text(json.dumps({"id": "alias", "source": {"file": f"data/{filename}",
-                                                                     "row": int(locator.split()[-1])}}) + "\n")
-            flags = audit_facts([literal_date, literal_zero, repeated], records=records)
-        self.assertEqual(len(flags), 3)
-        self.assertTrue(all("standalone literals" in flag["detail"] for flag in flags[:2]))
-        self.assertIn("cite the same location", flags[2]["detail"])
+            data, records = self.literal_evidence(directory, {"opening": 0})
+            with records.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"id": "alias", "source": {"file": f"data/{filename}",
+                                                                   "row": int(locator.split()[-1])}}) + "\n")
+            flags = audit_facts([literal_date, literal_zero, nested_date, nested_zero, supported_date,
+                                 supported_zero, repeated], data=data, records=records)
+        self.assertEqual(len(flags), 5)
+        self.assertTrue(all("literal requires a matching cited field" in flag["detail"] for flag in flags[:4]))
+        self.assertIn("cite the same location", flags[4]["detail"])
 
     def test_cash_bridge_recomputes_loan_vat_and_fee_in_statement_text(self):
         def bank_ref(month, description):
