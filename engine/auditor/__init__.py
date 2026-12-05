@@ -87,6 +87,13 @@ def _pennies(value, rounding=ROUND_HALF_UP):
     return _number(value).quantize(PENNY, rounding=rounding)
 
 
+def _market_client(path):
+    for parent in path.parents:
+        if parent.name == "larkhall" and parent.parent.name == "this-week":
+            return parent.parent.parent / "clients/larkhall"
+    return path.parent.parent
+
+
 def _market(sources, kind):
     card = hot_card = cash = Decimal(0)
     market_dates = set()
@@ -99,7 +106,7 @@ def _market(sources, kind):
             market_dates.add(_date(_field(source, "date")))
             if location := (fields.get("location") or "").strip():
                 market_names.add(location)
-            clients.add(source.path.parent.parent)
+            clients.add(_market_client(source.path))
             gross = _number(_field(source, "net_sales"))
             card += gross
             if fields["category"] == "Hot Drinks":
@@ -118,7 +125,7 @@ def _market(sources, kind):
     if cash_sources:
         [source], [market_day], [client] = cash_sources, market_dates, clients
         market = next(iter(market_names), "Brixton Saturday Market")
-        if source.path.parent.parent != client:
+        if _market_client(source.path) != client:
             raise ValueError("cash source belongs to a different market client")
         description = source.fields.get("transaction_description", "").strip().upper()
         if description == "CASH DEPOSIT BRANCH MARKET" and market == "Brixton Saturday Market":

@@ -106,6 +106,18 @@ class AuditorTests(unittest.TestCase):
         self.assertEqual(_market([*without_location, cash], "market_net"), entry["amount"])
         self.assertEqual(_market([till[0], *without_location[1:], cash], "market_net"), entry["amount"])
 
+    def test_market_matches_incoming_tillpoint_with_main_bank_and_cash_tin(self):
+        raw = RawSources(self.close.data)
+        entries = [entry for entry in self.close.entries[6] if entry["label"].startswith("Saturday market ·")]
+        for suffix in (".csv", ".xlsx"):
+            entry = next(entry for entry in entries if self.close.records[entry["refs"][-1]][0].endswith(suffix))
+            *till, cash = [raw.read(*self.close.records[ref][:2]) for ref in entry["refs"]]
+            incoming = replace(till[0], path=raw.root / "this-week/larkhall/inbox/exports" / till[0].path.name)
+            self.assertEqual(_market([incoming, *till[1:], cash], "market_net"), entry["amount"])
+            other = replace(cash, path=raw.root / "clients/another-client" / cash.path.parent.name / cash.path.name)
+            with self.assertRaisesRegex(ValueError, "different market client"):
+                _market([incoming, *till[1:], other], "market_net")
+
     def test_scenario_reads_email_invoice_fields_and_uses_verified_dependencies(self):
         def ref_for(suffix):
             return next(ref for ref, (name, _, _) in self.close.records.items() if name.endswith(suffix))
