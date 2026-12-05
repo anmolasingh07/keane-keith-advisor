@@ -42,6 +42,7 @@ class QueryTest(unittest.TestCase):
             self.assert_derived(ledger, g["id"])
             self.assert_derived(ledger, g["share_id"])
             self.assertEqual(ledger[g["share_id"]]["input_ids"], [g["id"], r["total"]["id"]])
+            self.assertEqual(set(ledger[g["share_id"]]["sources"]), set(ledger[r["total"]["id"]]["sources"]))
         self.assert_derived(ledger, r["total"]["id"])
         share = ledger[r["groups"][0]["share_id"]]
         self.assertEqual(narrator.validate(narrator.fmt(share), {share["id"]: share}), [])

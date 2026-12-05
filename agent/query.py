@@ -148,7 +148,7 @@ def _grouped(kind, group_by, period, filters, rows, months, missing, ledger, lab
                  "share_id": None, "sample_sources": f["sources"][:5]}
         if total:
             sf = _fact(f"{base}.{_slug(name)}.share", f"{name} share of {label_of} {span}", span,
-                       float(_q(amount / total * 100)), refs, "share",
+                       float(_q(amount / total * 100)), refs + total_refs, "share",
                        f"{f['id']} / {total_fact['id']} x 100, rounded to 2dp.", unit="%")
             sf["input_ids"] = [f["id"], total_fact["id"]]
             register(ledger, sf)
