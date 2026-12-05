@@ -447,10 +447,8 @@ def briefing_page(query):
             '<h1>Good morning, Maya. Sales are up, but cash is down.</h1>',
             '<p class=sub>Here is why, in plain English. Every figure is clickable and opens the rows it came from.</p>',
             '<div class=grid>',
-            kpi(fs, "pnl.2026-11.revenue.total", "November sales", "Up every month since September", "good",
-                charts.sparkline(charts.month_series(fs, "pnl.{m}.revenue.total"), charts.GOOD)),
-            kpi(fs, "cash_bridge.movement", "Change in bank, Sep–Nov", "While sales grew", "bad",
-                charts.sparkline(charts.month_series(fs, "cash_bridge:{m}:closing"), charts.BAD)),
+            kpi(fs, "pnl.2026-11.revenue.total", "November sales", "Up every month since September", "good"),
+            kpi(fs, "cash_bridge.movement", "Change in bank, Sep–Nov", "While sales grew", "bad"),
             kpi(fs, "cash_bridge.closing", "Bank balance, 30 Nov", "From £30,078.71 on 31 Aug" if "cash_bridge.opening" in fs else ""),
             kpi(fs, "cash_bridge.payments.green-coffee", "Paid for green coffee", "Biggest outflow, paid before cafés pay you"),
             '</div>']
@@ -465,18 +463,7 @@ def briefing_page(query):
         body.append('<div class="card story"><div class=eyebrow>Where the cash went</div>'
                     f'<h2 style="margin:6px 0 16px">{linkify(esc(story["headline"]["text"]), story["headline"]["facts"], fs)}</h2>'
                     f'<div class=pcards>{cards}</div>{action}</div>')
-    body.append('<nav class=chapnav aria-label="Walk through the quarter">' + "".join(
-        f'<a href="#ch{i}">{i} · {t}</a>' for i, t in enumerate(
-            ["Bank, day by day", "Where sales come from", "Money in vs out", "Profit to cash", "Who owes you", "What a kilo earns"], 1)) + "</nav>")
-    try:
-        bank = close().records
-    except Exception:  # the briefing still renders from facts alone
-        bank = []
-    end = fs.get("cash_bridge.movement")
-    for i, chart in enumerate([charts.bank_timeline(bank, charts.num(fs, "cash_bridge.opening"), fs), charts.revenue_mix(fs),
-                               charts.cash_in_out(fs), charts.waterfall(waterfall_steps(fs), end and end["value"]),
-                               charts.receivables(fs), charts.unit_economics(fs)], 1):
-        body.append(f'<div id=ch{i}>{chart}</div>')
+    body.append(waterfall_html(fs))
     body.append(steamline_card(fs))
     body.append(ask_box("/", query, "owner", QUESTIONS))
     ok = [f for f in flags() if status(f["key"]) == "accepted"]
@@ -487,7 +474,6 @@ def briefing_page(query):
     else:
         body.append(f'<div class="card empty">Fiona is reviewing {pending} items before they reach you. '
                     'Anything she approves will appear here.</div>')
-    body.append(charts.SCRIPT)
     return page("/", "Briefing", "".join(body))
 
 
