@@ -42,7 +42,11 @@ def _load_close(data: Path, period: Period) -> Close:
     return Close(data, period)
 
 
-def load_close(period: Period = "open", *, data: str | Path = ROOT / "data") -> Close:
+def load_close(period: Period = "open", *, data: str | Path | None = None) -> Close:
+    if data is None:
+        flat = ROOT / "data"
+        nested = flat / "pack"
+        data = nested if (nested / "clients").is_dir() else flat
     with _close_lock:
         return _load_close(Path(data).resolve(), period)
 

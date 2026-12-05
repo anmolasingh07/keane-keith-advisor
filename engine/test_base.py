@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from engine.base import Fact, flag_from_issue, load_close, write_outputs
 
@@ -16,6 +17,23 @@ class BaseTests(unittest.TestCase):
         self.assertIs(worked, load_close("worked"))
         self.assertEqual(draft.start, date(2026, 9, 1))
         self.assertEqual(worked.start, date(2026, 6, 1))
+
+    def test_load_close_prefers_nested_pack_over_flat_default(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            flat = root / "data"
+            nested = flat / "pack"
+            nested.mkdir(parents=True)
+            with patch("engine.base.ROOT", root), patch("engine.base._load_close") as load:
+                load_close()
+                load.assert_called_once_with(flat, "open")
+                load.reset_mock()
+                (nested / "clients").mkdir()
+                load_close("worked")
+                load.assert_called_once_with(nested, "worked")
+                load.reset_mock()
+                load_close(data=flat)
+                load.assert_called_once_with(flat, "open")
 
     def test_write_outputs_preserves_values_and_evidence_refs(self):
         draft = load_close()

@@ -1,6 +1,6 @@
 # Engine contract
 
-Use `load_close("open")` for September–November 2026 and `load_close("worked")` for June–August 2026. Both read the unpacked Larkhall pack from `data/` by default. The loader shares one `Close` per resolved pack path and period in each process. Treat it as read-only and use a fresh process to read new files.
+Use `load_close("open")` for September–November 2026 and `load_close("worked")` for June–August 2026. Both use `data/pack/` when `data/pack/clients/` exists, otherwise `data/`. Pass `data=` to override the default. The loader shares one `Close` per resolved pack path and period in each process. Treat it as read-only and use a fresh process to read new files.
 
 The [root contract](../CONTRACT.md) defines when to use ingest records. Both Facts and Flags cite `Close.records` keys in `sources`.
 
