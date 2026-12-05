@@ -1,10 +1,13 @@
+import io
 import json
 import unittest
+from contextlib import redirect_stdout
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from engine import __main__ as runner
 from engine.base import load_close, write_outputs
 from engine.scenario import Drivers, build_facts
 
@@ -22,6 +25,24 @@ class ScenarioPackTest(unittest.TestCase):
         cls.close = load_close("open")
         cls.facts = build_facts(cls.close, Drivers(price_per_kg=D("19.50")))
         cls.by_id = index(cls.facts)
+
+    def test_engine_runner_writes_scenario_volume_and_low(self):
+        stdout = io.StringIO()
+        with TemporaryDirectory() as path, redirect_stdout(stdout):
+            runner.main(out=path)
+            written = json.loads((Path(path) / "facts.json").read_text(), parse_float=D)
+        self.assertNotIn("Skipping engine.scenario", stdout.getvalue())
+        scenario = index(fact for fact in written if fact["id"].startswith("scenario."))
+        self.assertEqual(scenario["cafes.kg_per_month"]["value"], 942)
+        self.assertEqual([self.close.records[ref][1] for ref in scenario["cafes.kg_per_month"]["sources"]],
+                         [f"Cafes!A{row}" for row in range(4, 18)])
+        self.assertEqual(scenario["assumption.volume"]["value"], 1400)
+        self.assertEqual(scenario["assumption.volume"]["sources"], self.by_id["assumption.volume"]["sources"])
+        self.assertEqual(scenario["assumption.price"]["value"], D("19.50"))
+        self.assertEqual(scenario["steamline.lowest_balance"]["value"], D("2240.72"))
+        self.assertEqual(scenario["steamline.lowest_date"]["value"], "2027-02-24")
+        for id_ in ("steamline.lowest_balance", "steamline.lowest_date"):
+            self.assertEqual(scenario[id_]["sources"], self.by_id[id_]["sources"])
 
     def test_forecast_reconciles_13_weeks_and_cites_real_sources(self):
         expected_keys = {"id", "label", "period", "value", "unit", "sources", "method"}
