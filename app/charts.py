@@ -1,4 +1,4 @@
-"""Charts for the briefing and Steamline pages: inline SVG, no libraries, every mark links to its fact.
+"""Charts for the briefing, dashboard and Steamline pages: inline SVG, no libraries, every mark links to its fact.
 
 Palette (validated for colour-blind separation on white; amber sits under 3:1, so every chart
 carries direct labels and a hover tooltip): roast brown, amber, teal, blue. Status colours stay
@@ -7,6 +7,7 @@ for status only (overdue, below buffer).
 from __future__ import annotations
 
 import html
+import math
 import re
 from datetime import date, timedelta
 from urllib.parse import quote
@@ -51,7 +52,7 @@ def mark(svg, href, tip):
 def ticks(lo, hi, n=4):
     span = (hi - lo) or 1
     raw = span / n
-    mag = 10 ** len(str(int(raw))) / 10
+    mag = 10 ** math.floor(math.log10(raw)) if raw > 0 else 1
     step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
     start = (lo // step) * step
     out, v = [], start
@@ -449,6 +450,9 @@ def terms_sensitivity(rows, current_days):
                 "Same volume and price; only the payment terms change. Each row is a full engine rerun. Bold is the current setting.", svg)
 
 
+
+
+
 CSS = """
 .chapter h2{margin:6px 0 4px;font-size:22px;letter-spacing:-.01em}
 .chapter .lead{color:var(--muted);margin:0 0 14px;max-width:70ch}
@@ -466,9 +470,42 @@ CSS = """
 .chapnav a:hover{border-color:var(--brand2)}
 @media (max-width:640px){.viz .ax,.viz .call,.viz .in{font-size:15px}.viz .lab{font-size:16px}}
 @media (prefers-reduced-motion:reduce){.vtip{transition:none}}
+.mini{display:block;width:100%;height:auto;margin-top:12px;overflow:visible}
+.mini .mv{font-size:10.5px;font-weight:700;fill:#44403c}.mini .ml{font-size:10px;fill:#78716c}.mini .mg{font-size:10.5px;font-weight:700}
 """
 
 SCRIPT = """<div class=vtip id=vtip role=status></div><script>{const t=document.getElementById('vtip');
 document.addEventListener('mouseover',e=>{const m=e.target.closest('[data-tip]');if(!m){t.style.opacity=0;return}t.textContent=m.dataset.tip;t.style.opacity=1});
 document.addEventListener('mousemove',e=>{const x=Math.min(e.clientX+14,innerWidth-t.offsetWidth-8);t.style.left=x+'px';t.style.top=(e.clientY+16)+'px'});
 document.addEventListener('mouseleave',()=>t.style.opacity=0)}</script>"""
+
+
+# ---------------------------------------------------------------- shared: dated bank lines from the engine
+def dated_bank_lines(records, fs):
+    """[(date, category, description, amount, fact_id)] from the engine's classified bank facts, dated from their cited rows."""
+    when = {}
+    for r, rec in (records or {}).items():
+        m = re.search(r"transaction_date: (\d\d)/(\d\d)/(\d{4})", rec[2] or "")
+        if m:
+            when[r] = date(int(m[3]), int(m[2]), int(m[1]))
+    out = []
+    for k, f in fs.items():
+        if k.startswith("cash_bridge:") and ":bank:" in k and isinstance(f.get("value"), (int, float)):
+            r = (f.get("sources") or [None])[0]
+            if r in when:
+                cat, _, desc = f["label"].partition(" · ")
+                out.append((when[r], cat, desc, float(f["value"]), k))
+    return sorted(out, key=lambda x: x[0])
+
+
+def daily_balance(lines, opening, first=date(2026, 9, 1), last=date(2026, 11, 30)):
+    bal, by_day = opening, {}
+    for d, _, _, amt, _ in lines:
+        bal += amt
+        by_day[d] = bal
+    series, cur, d = [], opening, first
+    while d <= last:
+        cur = by_day.get(d, cur)
+        series.append((d, cur))
+        d += timedelta(days=1)
+    return series

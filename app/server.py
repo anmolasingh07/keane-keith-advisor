@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from agent import ask, narrator, watcher
-from app import charts
+from app import charts, dashboard
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
@@ -192,7 +192,7 @@ input[type=text]{border-radius:999px;padding:12px 20px}
 """
 CSS += charts.CSS
 
-NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona")]
+NAV = [("/", "Briefing", "maya"), ("/dashboard", "Dashboard", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona")]
 # /changes and /facts stay reachable by URL (audit trail) but are kept out of the menu.
 
 
@@ -615,6 +615,16 @@ def terms_sensitivity(kg, price, days, error):
     return charts.terms_sensitivity(rows, float(days))
 
 
+def dashboard_page(query):
+    fs = facts()
+    try:
+        c = close()
+        records, rates = c.records, getattr(c, "rates", {})
+    except Exception:  # the dashboard still renders the fact-only tiles
+        records, rates = {}, {}
+    return page("/dashboard", "Dashboard", dashboard.dashboard(fs, records, rates) + charts.SCRIPT)
+
+
 def steamline_page(query):
     fs = facts()
     base = {k: fs[k] for k in fs if k.startswith("scenario.")}
@@ -734,7 +744,7 @@ def login_page(query):
             + "</div><p class=muted style='margin-top:26px'>Demo sign-in: no password or real accounts.</p></div></main></html>")
 
 
-ROUTES = {"/": briefing_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
+ROUTES = {"/": briefing_page, "/dashboard": dashboard_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
           "/steamline": steamline_page, "/changes": changes_page, "/facts": facts_page}
 
 
