@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from agent import ask, narrator, watcher
+from app import charts, dashboard
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
@@ -179,7 +180,9 @@ input[type=range]{width:100%;accent-color:var(--brand)}
 .empty{text-align:center;padding:30px;color:var(--muted)}
 @media(max-width:800px){.grid,.grid.g3,.grid.g2,.slider{grid-template-columns:1fr 1fr}.nav .who{display:none}}
 """
-NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona"),
+CSS += charts.CSS
+
+NAV = [("/", "Briefing", "maya"), ("/dashboard", "Dashboard", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona"),
        ("/changes", "What changed", "fiona"), ("/facts", "All facts", "fiona")]
 
 
@@ -540,6 +543,40 @@ def _paid_after_low(live):
         return False
 
 
+_TERMS_CACHE = {}
+
+
+def terms_sensitivity(kg, price, days, error):
+    """Rerun the engine at a few payment terms so Maya sees what to negotiate."""
+    if error:
+        return ""
+    rows = []
+    try:
+        from engine.scenario import Drivers, build_facts
+        for d in (0, 30, 45, 60, 90):
+            key = (kg, price, d)
+            if key not in _TERMS_CACHE:
+                got = {f["id"]: f for f in build_facts(close(), Drivers(price_per_kg=Decimal(price), kg_per_month=Decimal(kg),
+                                                                         payment_days=d))}
+                val = lambda k: float(got[k]["value"]) if k in got else 0.0  # noqa: E731
+                _TERMS_CACHE[key] = (d, val("scenario.steamline.extra_working_capital") + val("scenario.steamline.total_funding_gap"),
+                                     val("scenario.steamline.lowest_balance"))
+            rows.append(_TERMS_CACHE[key])
+    except Exception:  # the sensitivity panel is extra; the main answer stands without it
+        return ""
+    return charts.terms_sensitivity(rows, float(days))
+
+
+def dashboard_page(query):
+    fs = facts()
+    try:
+        c = close()
+        records, rates = c.records, getattr(c, "rates", {})
+    except Exception:  # the dashboard still renders the fact-only tiles
+        records, rates = {}, {}
+    return page("/dashboard", "Dashboard", dashboard.dashboard(fs, records, rates) + charts.SCRIPT)
+
+
 def steamline_page(query):
     fs = facts()
     base = {k: fs[k] for k in fs if k.startswith("scenario.")}
@@ -579,11 +616,6 @@ def steamline_page(query):
     weeks = sorted({m[1] for k in live if (m := re.match(r"scenario\.steamline\.week_(\d+)\.closing", k))})
     buffer = live.get("scenario.assumption.cash_buffer", {}).get("value", 0)
     vals = [(live.get(f"scenario.baseline.week_{w}.closing", {}).get("value", 0), live[f"scenario.steamline.week_{w}.closing"]["value"]) for w in weeks]
-    top = max([max(b, s_) for b, s_ in vals] + [1])
-    bars = "".join(f'<div class=wk><div class=b style="height:{max(b, 0) / top * 100:.1f}%" title="Week {int(w)} without: £{b:,.2f}"></div>'
-                   f'<div class="s{" below" if s_ < buffer else ""}" style="height:{max(s_, 0) / top * 100:.1f}%" title="Week {int(w)} with Steamline: £{s_:,.2f}"></div></div>'
-                   for w, (b, s_) in zip(weeks, vals))
-    axis = "".join(f"<span>W{int(w)}</span>" for w in weeks)
     js = ("<script>document.querySelectorAll('input[type=range]').forEach(r=>{const o=document.getElementById(r.name+'_o');"
           "r.addEventListener('input',()=>o.textContent=o.dataset.pre+Number(r.value).toLocaleString()+o.dataset.post);"
           "r.addEventListener('change',()=>r.form.submit())})</script>")
@@ -602,14 +634,11 @@ def steamline_page(query):
             f'<div class=kpi><div class=l>Lowest balance without Steamline</div><div class=v>{link("scenario.baseline.lowest_balance")}</div><div class=s>{esc(v("scenario.baseline.lowest_date"))}</div></div>'
             f'<div class="kpi {"bad" if extra or gap else "good"}"><div class=l>Lowest balance with Steamline</div><div class=v>{esc(v("scenario.steamline.lowest_balance"))}</div><div class=s>{esc(v("scenario.steamline.lowest_date"))}</div></div>'
             f'<div class=kpi><div class=l>Break-even price (direct costs)</div><div class=v>{link("scenario.break_even_price")}</div><div class=s>Peak cash tied up: {esc(v("scenario.steamline.peak_cash_draw"))}</div></div></div>'
-            f'<div class=card><div style="display:flex;justify-content:space-between;align-items:center"><b>Weekly closing bank balance</b>'
-            f'<div class=legend><span><i style="background:#d6d3d1"></i>Without Steamline</span><span><i style="background:var(--brand2)"></i>With Steamline</span>'
-            f'<span><i style="background:var(--bad)"></i>Below {esc(v("scenario.assumption.cash_buffer"))} buffer</span></div></div>'
-            f'<div class=chart>{bars}</div><div class=axis>{axis}</div></div>'
+            + charts.forecast(live, buffer) + terms_sensitivity(kg, price, days, error) +
             '<details class=card><summary><b>Assumptions the engine used</b> <span class=muted>(each one cites its source)</span></summary><table style="margin-top:12px">' + "".join(
                 f'<tr><td>{esc(f["label"])}</td><td><a class=n href="/fact?id={quote(k)}">{esc(narrator.fmt(f))}</a></td>'
                 f'<td class=muted>{esc(f["method"][:140])}</td></tr>'
-                for k, f in sorted(live.items()) if k.startswith("scenario.assumption.")) + "</table></details>" + js)
+                for k, f in sorted(live.items()) if k.startswith("scenario.assumption.")) + "</table></details>" + js + charts.SCRIPT)
     return page("/steamline", "Steamline", body)
 
 
@@ -667,7 +696,7 @@ def login_page(query):
             + "</div><p class=muted style='margin-top:26px'>Demo sign-in: no password or real accounts.</p></div></main></html>")
 
 
-ROUTES = {"/": briefing_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
+ROUTES = {"/": briefing_page, "/dashboard": dashboard_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
           "/steamline": steamline_page, "/changes": changes_page, "/facts": facts_page}
 
 
