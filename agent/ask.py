@@ -25,16 +25,9 @@ _EXTRA = {}  # what-if and derived facts, so the source drawer can open them
 
 # ---------------- tools (the only things the agent can touch) ----------------
 def search_facts(facts, query, limit=12):
-    words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 2]
-    scored = []
-    for fid, f in facts.items():
-        if ":bank:" in fid or ".week_" in fid:
-            continue
-        hay = f"{fid} {f['label']}".lower()
-        score = sum(w in hay for w in words)
-        if score:
-            scored.append((-score, fid))
-    return [{"id": fid, "label": facts[fid]["label"], "value": narrator.fmt(facts[fid])} for _, fid in sorted(scored)[:limit]]
+    """Keyword search with synonyms (driver, biggest, revenue, owed, spend...) from agent.query."""
+    from agent.query import search
+    return [{"id": h["id"], "label": h["label"], "value": narrator.fmt(facts[h["id"]])} for h in search(facts, query, limit)]
 
 
 def get_fact(facts, fact_id):
