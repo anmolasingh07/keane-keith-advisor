@@ -57,7 +57,7 @@ class LarkhallPNLTest(unittest.TestCase):
                 self.assertNotIn(prefix + "cost.loan_interest", self.facts)
                 self.assertTrue(self.flags[prefix + "cost.loan_interest"]["sources"])
                 recost = sum(self.facts[prefix + "cost." + kind]["value"] for kind in
-                             ("green_coffee", "packaging", "payroll", "rent", "other"))
+                             ("green_coffee", "packaging", "payroll", "rent", "fx", "other"))
                 self.assertEqual(self.facts[prefix + "cost.total"]["value"], recost)
                 self.assertEqual(self.facts[prefix + "result"]["value"],
                                  self.facts[prefix + "revenue.total"]["value"] - recost)
@@ -90,11 +90,12 @@ class LarkhallPNLTest(unittest.TestCase):
         self.assertEqual(flag["detail"].count("?"), 1)
 
     def test_sources_resolve_to_close_records(self):
+        records = load_close("worked", data=self.close.data).records | self.close.records
         self.assertEqual(len(self.facts), self.fact_count)
         self.assertEqual(len(self.flags), self.flag_count)
         for fact in self.facts.values():
             self.assertTrue(fact["sources"], fact["id"])
-            self.assertLessEqual(set(fact["sources"]), self.close.records.keys(), fact["id"])
+            self.assertLessEqual(set(fact["sources"]), records.keys(), fact["id"])
         for flag in self.flags.values():
             self.assertLessEqual(set(flag["sources"]), self.close.records.keys(), flag["key"])
         for month in ("2026-09", "2026-10", "2026-11"):
@@ -102,6 +103,26 @@ class LarkhallPNLTest(unittest.TestCase):
             files = [self.close.records[ref][0] for ref in export["sources"]]
             self.assertTrue(any("Dashline_Waybill" in path for path in files))
             self.assertTrue(any(path.endswith("/exchange_rates_summary.csv") for path in files))
+
+    def test_realized_fx_is_booked_in_settlement_month_without_separate_fees(self):
+        expected = {
+            "2026-09": ("14.88", "6374.82", ("MGC-2026-0815", "ACT-2026-0818")),
+            "2026-10": ("248.49", "162.72", ("MGC-2026-0915", "ACT-2026-0918")),
+            "2026-11": ("371.32", "13466.09", ("MGC-2026-1014", "ACT-2026-1016")),
+        }
+        records = load_close("worked", data=self.close.data).records | self.close.records
+        for month, (fx, result, invoices) in expected.items():
+            with self.subTest(month=month):
+                fact = self.facts[f"pnl.{month}.cost.fx"]
+                self.assertEqual(fact["value"], Decimal(fx))
+                self.assertEqual(self.facts[f"pnl.{month}.result"]["value"], Decimal(result))
+                evidence = [records[ref] for ref in fact["sources"]]
+                self.assertEqual(sum(file.endswith("exchange_rates_summary.csv") for file, _, _ in evidence), 1)
+                bank = [text for file, _, text in evidence if file.endswith(f"/bank/{month}.csv")]
+                self.assertEqual(len(bank), 2)
+                for invoice in invoices:
+                    self.assertTrue(any(file.endswith(f"{invoice}.pdf") for file, _, _ in evidence))
+                    self.assertTrue(any(invoice in text for text in bank))
 
     def test_recomputable_methods_use_their_cited_fields(self):
         prefix = "pnl.2026-09."

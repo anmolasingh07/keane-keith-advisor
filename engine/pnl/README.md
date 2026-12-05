@@ -9,6 +9,15 @@ Sales use invoice tax points, Stripe activity dates (not payout dates) and marke
 trading days. Shared expenses are reported by cost type, not allocated to channels.
 Channel revenue after directly traced costs is not a fully costed channel margin.
 
+| Month | Sourced revenue | Sourced costs | Provisional result |
+| --- | ---: | ---: | ---: |
+| September | £34,934.23 | £28,559.41 | £6,374.82 |
+| October | £35,798.27 | £35,635.55 | £162.72 |
+| November | £40,558.31 | £27,092.22 | £13,466.09 |
+
+Realized green-coffee FX is recognized on settlement, excluding separately
+posted fees. September settlements use the August bills from the worked close.
+
 The result is provisional. Green coffee and packaging are purchases, not
 stock-adjusted COGS. The workbook provides gross wages and loan repayments, but
 not employer on-costs or the schedule's interest split. The latter isn't

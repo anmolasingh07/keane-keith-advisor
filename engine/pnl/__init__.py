@@ -23,6 +23,7 @@ COSTS = {
     "payroll": ("Payroll (gross wages)", "Sum gross employee wages by pay month from the Wages tab; do not add employee deductions again. Employer costs are not included."),
     "rent": ("Premises rent", "Sum VAT-exclusive premises rent bills by invoice date; exclude maintenance recharges."),
     "loan_interest": ("Loan interest", "Sum interest only by scheduled due month, excluding principal."),
+    "fx": ("Realized FX on green coffee", "By settlement month, subtract each booked sterling invoice value from the matched bank debit. Exclude separately posted bank fees; gains reduce costs."),
     "other": ("Other evidenced costs", "Sum other VAT-exclusive bills and receipts by document date, Stripe and TillPoint fees by activity date, and identifiable bank fees and stall pitch charges by bank date. Exclude capital purchases."),
 }
 GREEN_SUPPLIERS = {"Altiplano Coffee Traders", "Bluebell Coffee Imports Ltd", "Meridian Green Coffee"}
@@ -71,6 +72,20 @@ def _method(added: list[Row], deducted: list[Row], refs: list[str], explanation:
 def _document_row(amount: Decimal, refs: list[str], content: str) -> Row:
     expression = "pennies({0}.net / {1}.usd_per_gbp)" if re.search(r"^Currency\s+USD", content, re.M) else "{0}.net"
     return Row(amount, refs, expression)
+
+
+def _settled_fx(period_close: Close, settlements: dict[str, tuple[str, Decimal]]) -> Iterable[tuple[str, Row]]:
+    for entry in period_close.entries[7]:
+        refs = entry["refs"]
+        if len(refs) != 3 or refs[-1] not in settlements:
+            continue
+        file, _, content = period_close.records[refs[0]]
+        if PurePosixPath(file).parent.name != "bills" or content.splitlines()[0].strip() not in GREEN_SUPPLIERS:
+            continue
+        if not re.search(r"^Currency\s+USD", content, re.M):
+            continue
+        month, debit = settlements[refs[-1]]
+        yield month, Row(debit - entry["amount"], refs, "(-{2}.bank_amount - pennies({0}.net / {1}.usd_per_gbp))")
 
 
 def _flag(key: str, title: str, question: str, refs: Iterable[str] = ()) -> Flag:
@@ -163,6 +178,14 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
         elif label == "MONTHLY ACCOUNT FEE" or label.startswith("INTL PAY FEE "):
             costs[month, "other"].append(Row(-amount, [ref], "-{0}.bank_amount"))
 
+    settlements = {ref: (_period(when), -amount) for when, _, amount, ref in close.bank
+                   if close.start <= when <= close.end and amount < 0}
+    fx = list(_settled_fx(close, settlements))
+    if (close.data / "worked-examples/larkhall/bank").is_dir():
+        fx.extend(_settled_fx(load_close("worked", data=close.data), settlements))
+    for month, row in fx:
+        costs[month, "fx"].append(row)
+
     for row, ref in close.workbook.get("Wages", []):
         if len(row) >= 6 and row[2] is not None and row[5] not in {None, "Pay Date"}:
             costs[_period(row[5]), "payroll"].append(Row(money(row[2]), [ref], "{0}.C"))
@@ -241,6 +264,8 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
                 flags.append(_flag(f"{month}.cost.loan_interest", "Loan interest not sourced",
                                    "The repayment tracker does not split principal and interest. Fiona: can the loan schedule be made available as citable evidence?",
                                    loan_refs[month]))
+            elif kind == "fx":
+                continue
             else:
                 flags.append(_flag(f"{month}.cost.{kind}", f"{label} not sourced",
                                    "No supported cost was posted. Fiona: is there a missing cost source?"))
