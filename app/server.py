@@ -1,0 +1,544 @@
+"""Larkhall Advisor app: Maya's briefing, source drawer, Fiona's approvals, Steamline what-if, what changed.
+
+    python -m engine     # writes out/facts.json and out/flags.json
+    python -m app        # http://127.0.0.1:8001
+
+Every number on screen comes from out/facts.json (or a live rerun of engine.scenario) and links to
+the rows it was computed from. Flags go to Fiona first; Maya only sees the ones Fiona accepted.
+"""
+import html
+import json
+import re
+import threading
+from datetime import datetime
+from decimal import Decimal
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
+
+from agent import narrator, watcher
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "out"
+esc = lambda v: html.escape(str(v), quote=True)  # noqa: E731
+_lock = threading.Lock()
+
+# Flags Fiona should see first, in this order (matched on key or title).
+FIRST = [r"vat-estimate", r"bank change|bank details", r"embedded instructions", r"lcr-1247", r"okonjo", r"stripe dispute"]
+
+
+# ---------- data ----------
+def facts(out=OUT):
+    return narrator.load_facts(out)
+
+
+def flags(out=OUT):
+    rows = narrator.load_flags(out)
+
+    def rank(f):
+        text = f"{f['key']} {f['title']}".lower()
+        hit = next((i for i, p in enumerate(FIRST) if re.search(p, text)), len(FIRST))
+        return (hit, f["priority"] != "Hold", f["key"])
+    return sorted(rows, key=rank)
+
+
+def decisions(out=OUT):
+    path = Path(out) / "decisions.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def decide(key, decision, note="", out=OUT):
+    if decision not in ("accepted", "rejected", "pending"):
+        raise ValueError(decision)
+    with _lock:
+        d = decisions(out)
+        d[key] = {"decision": decision, "note": note, "by": "Fiona", "at": datetime.now().isoformat(timespec="seconds")}
+        (Path(out) / "decisions.json").write_text(json.dumps(d, indent=2))
+
+
+def status(key, out=OUT):
+    return decisions(out).get(key, {}).get("decision", "pending")
+
+
+_close = None
+
+
+def close(reload=False):
+    global _close
+    if _close is None or reload:
+        from engine import base
+        base._load_close.cache_clear()
+        _close = base.load_close()
+    return _close
+
+
+def data_root():
+    return close().data
+
+
+# ---------- html ----------
+CSS = """
+:root{--bg:#f7f5f2;--card:#fff;--ink:#1c1917;--muted:#78716c;--line:#ece8e3;--brand:#6f3b1a;--brand2:#b8743c;
+--good:#23784a;--goodbg:#e7f5ec;--bad:#b4401c;--badbg:#fbeae4;--warn:#9a6200;--warnbg:#fdf3dc}
+*{box-sizing:border-box}
+body{font:15px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;margin:0;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
+header{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.nav{max-width:1080px;margin:0 auto;padding:0 24px;display:flex;align-items:center;gap:6px;height:60px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;margin-right:22px;color:var(--ink);text-decoration:none}
+.logo i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#8a4b22,#c9884a);display:inline-block}
+.nav a.t{color:var(--muted);text-decoration:none;padding:8px 12px;border-radius:8px;font-weight:500;font-size:14px;display:flex;gap:6px;align-items:center}
+.nav a.t:hover{background:#f3efe9;color:var(--ink)} .nav a.t.on{background:#f3ebe2;color:var(--brand)}
+.nav .who{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#a8a29e;margin:0 2px 0 12px}
+.badge{background:var(--bad);color:#fff;border-radius:10px;font-size:11px;padding:1px 7px;font-weight:600}
+main{max-width:1080px;margin:0 auto;padding:28px 24px 80px}
+.eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
+h1{font-size:30px;line-height:1.2;margin:6px 0 8px;letter-spacing:-.02em} h2{font-size:18px;margin:34px 0 12px;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:16px;margin:0 0 22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:14px 0;box-shadow:0 1px 2px #0000000a}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:18px 0}
+.grid.g3{grid-template-columns:repeat(3,1fr)} .grid.g2{grid-template-columns:1.25fr 1fr}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 18px;text-decoration:none;color:inherit;display:block;transition:.15s}
+.kpi:hover{border-color:var(--brand2);transform:translateY(-1px)}
+.kpi .l{font-size:13px;color:var(--muted)} .kpi .v{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:4px 0 2px}
+.kpi .s{font-size:12.5px;color:var(--muted)} .kpi.bad .v{color:var(--bad)} .kpi.good .v{color:var(--good)}
+.story p{margin:0 0 12px;font-size:16px} .story p:last-child{margin:0}
+a.n{color:var(--brand);font-weight:600;text-decoration:none;background:#f6ede4;padding:0 4px;border-radius:5px;white-space:nowrap}
+a.n:hover{background:#ecd9c6}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:#f1efec;color:#57534e}
+.pill.accepted{background:var(--goodbg);color:var(--good)} .pill.rejected{background:#f1efec;color:#78716c}
+.pill.pending{background:var(--warnbg);color:var(--warn)} .pill.Hold{background:var(--badbg);color:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:13.5px} td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+pre{white-space:pre-wrap;background:#faf8f5;border:1px solid var(--line);padding:16px;border-radius:12px;font-size:12.5px;max-height:460px;overflow:auto}
+input[type=text],input[type=number]{padding:12px 14px;font-size:15px;border:1px solid #d6d3d1;border-radius:12px;font-family:inherit;background:#fff}
+input[type=text]:focus{outline:2px solid #e8cdb3;border-color:var(--brand2)}
+button,.btn{padding:10px 16px;border:0;border-radius:10px;background:var(--brand);color:#fff;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none;display:inline-block}
+button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;color:var(--ink)} button.ok{background:var(--good)}
+.muted{color:var(--muted);font-size:13px} .ok{color:var(--good)} .bad{color:var(--bad)}
+.ask{display:flex;gap:10px} .ask input{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px} .chips a{font-size:13px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);color:var(--ink);text-decoration:none;background:#fff}
+.chips a:hover{border-color:var(--brand2);color:var(--brand)}
+.answer{margin-top:18px;padding:18px 20px;border-radius:14px;background:#fbf8f4;border:1px solid #efe4d8;font-size:15.5px}
+.check{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;color:var(--good);background:var(--goodbg);padding:4px 10px;border-radius:999px;margin-top:10px}
+.check.warn{color:var(--warn);background:var(--warnbg)}
+.flag{border-left:4px solid #d6d3d1} .flag.Hold{border-left-color:var(--bad)} .flag.top{border-left-color:var(--brand2)}
+.flag.accepted{border-left-color:var(--good);opacity:.85} .flag.rejected{opacity:.55}
+.flag h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.flag p{margin:6px 0 10px;color:#44403c;font-size:14px}
+.tabs{display:flex;gap:6px;margin:10px 0 4px} .tabs a{padding:7px 14px;border-radius:999px;text-decoration:none;color:var(--muted);font-size:14px;font-weight:500;border:1px solid var(--line);background:#fff}
+.tabs a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.wf td{border:0;padding:5px 8px} .wf .bar{height:22px;border-radius:6px} .wf .lab{width:250px;font-size:14px} .wf .val{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.wf tr.total td{border-top:1px solid var(--line);padding-top:10px}
+.chart{display:flex;gap:6px;align-items:flex-end;height:170px;padding-top:10px}
+.chart .wk{flex:1;display:flex;gap:2px;align-items:flex-end;height:100%;position:relative}
+.chart .wk div{flex:1;border-radius:4px 4px 0 0;min-height:2px} .chart .b{background:#d6d3d1} .chart .s{background:var(--brand2)}
+.chart .below{background:var(--bad)!important}
+.axis{display:flex;gap:6px;font-size:11px;color:var(--muted);margin-top:6px} .axis span{flex:1;text-align:center}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--muted)} .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.slider{display:grid;grid-template-columns:repeat(3,1fr);gap:22px} .slider label{font-size:13px;color:var(--muted);display:block}
+.slider output{font-size:22px;font-weight:700;color:var(--ink);display:block;margin:2px 0 6px}
+input[type=range]{width:100%;accent-color:var(--brand)}
+.verdict{border-radius:16px;padding:18px 22px;font-size:17px;font-weight:600;margin:14px 0}
+.verdict.bad{background:var(--badbg);color:var(--bad)} .verdict.good{background:var(--goodbg);color:var(--good)} .verdict.warn{background:var(--warnbg);color:var(--warn)}
+.back{font-size:14px;color:var(--muted);text-decoration:none} .back:hover{color:var(--brand)}
+.empty{text-align:center;padding:30px;color:var(--muted)}
+@media(max-width:800px){.grid,.grid.g3,.grid.g2,.slider{grid-template-columns:1fr 1fr}.nav .who{display:none}}
+"""
+NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona"),
+       ("/changes", "What changed", "fiona"), ("/facts", "All facts", "fiona")]
+
+
+def page(path, title, body):
+    pending = sum(status(f["key"]) == "pending" for f in narrator.load_flags(OUT))
+    links, who = [], None
+    for h, t, role in NAV:
+        if role != who:
+            links.append(f'<span class=who>{"Maya · owner" if role == "maya" else "Fiona · accountant"}</span>')
+            who = role
+        badge = f' <span class=badge>{pending}</span>' if h == "/fiona" and pending else ""
+        links.append(f'<a class="t{" on" if h == path else ""}" href="{h}">{t}{badge}</a>')
+    return (f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>{esc(title)} · Larkhall Advisor</title><style>{CSS}</style>"
+            f"<header><div class=nav><a class=logo href='/'><i></i>Larkhall Advisor</a>{''.join(links)}</div></header>"
+            f"<main>{body}</main></html>")
+
+
+def linkify(text, cited, fs):
+    """Turn each cited fact's formatted value in the text into a link to its source drawer."""
+    for fid in sorted(set(cited), key=lambda i: -len(narrator.fmt(fs[i]))):
+        shown = narrator.fmt(fs[fid])
+        text = text.replace(esc(shown), f'<a class=n href="/fact?id={quote(fid)}" title="{esc(fs[fid]["label"])}">'
+                                         f'{esc(shown)}</a>', 1)
+    return text
+
+
+STEPS = [("Operating profit", ["operating_profit"]), ("Cafés paying later", ["debtors"]),
+         ("Stripe and market settlement", ["settlement"]), ("Suppliers and payroll timing", ["creditors"]),
+         ("VAT", ["vat_accrual", "vat_paid"]), ("Green coffee bought ahead", ["green_coffee"]),
+         ("FX and transfer fees", ["fx", "transfer_fees"]), ("Card spend timing", ["card"]),
+         ("Espresso grinder", ["capital_spend"]), ("Loan repayments", ["loan_interest", "loan_capital"]),
+         ("Items for Fiona to explain", ["london_direct_card", "okonjo_transfer", "market_float"])]
+
+
+def headline(out=OUT):
+    path = Path(out) / "headline.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def waterfall_steps(fs, out=OUT):
+    """Profit-to-cash steps for Sep-Nov. Uses headline.json's waterfall if the engine publishes one,
+    otherwise adds up the engine's monthly cash_bridge:<month>:<component> facts (each cited)."""
+    h = headline(out)
+    for key in ("profit_to_cash", "waterfall", "cash_waterfall"):
+        rows = h.get(key)
+        if isinstance(rows, dict):
+            rows = rows.get("steps")
+        if isinstance(rows, list) and rows and all(isinstance(r, dict) and "value" in r for r in rows):
+            return [(r.get("label", r.get("fact_id", "")), float(r["value"]), [r["fact_id"]] if r.get("fact_id") else
+                     list(r.get("facts", []))) for r in rows]
+    steps = []
+    for label, parts in STEPS:
+        ids = [k for k, f in fs.items() if (m := re.fullmatch(r"cash_bridge:\d{4}-\d{2}:([a-z_]+)", k)) and m[1] in parts
+               and narrator.is_number(f["value"])]
+        if ids:
+            steps.append((label, round(sum(fs[i]["value"] for i in ids), 2), sorted(ids)))
+    return steps
+
+
+def waterfall_html(fs):
+    steps = waterfall_steps(fs)
+    if not steps:
+        return ""
+    end = fs.get("cash_bridge.movement")
+    total = round(sum(v for _, v, _ in steps), 2)
+    run, points = 0.0, [0.0]
+    for _, v, _ in steps:
+        run += v
+        points.append(run)
+    lo, hi = min(points + [end["value"] if end else 0]), max(points)
+    scale = 100 / ((hi - lo) or 1)
+    rows, run = [], 0.0
+    allrows = steps + ([("Change in bank balance", end["value"], ["cash_bridge.movement"])] if end else [])
+    for i, (label, v, ids) in enumerate(allrows):
+        final = label == "Change in bank balance"
+        start, stop = (0, v) if final else (run, run + v)
+        x0, x1 = sorted((start, stop))
+        color = "var(--brand)" if final else "var(--good)" if v >= 0 else "#d9774f"
+        link = f'/fact?id={quote(ids[0])}' if len(ids) == 1 else f'/facts?ids={quote(",".join(ids))}'
+        rows.append(f'<tr class="{"total" if final else ""}"><td class=lab><a href="{link}" style="color:inherit;text-decoration:none">'
+                    f'{"<b>" if final or i == 0 else ""}{esc(label)}{"</b>" if final or i == 0 else ""}</a></td>'
+                    f'<td style="width:56%"><div class=bar style="margin-left:{(x0 - lo) * scale:.2f}%;width:{max((x1 - x0) * scale, .6):.2f}%;background:{color}"></div></td>'
+                    f'<td class=val style="color:{"var(--good)" if v > 0 else "var(--bad)" if v < 0 else "inherit"}">'
+                    f'<a class=n href="{link}">{"+" if v > 0 else "−" if v < 0 else ""}£{abs(v):,.2f}</a></td></tr>')
+        if not final:
+            run = stop
+    check = ("" if not end or abs(total - end["value"]) < 0.01 else
+             f'<p class=bad>Steps add to £{total:,.2f}, not the bank change; the gap is for Fiona.</p>')
+    return ('<div class=card><div class=eyebrow>From profit to cash · Sep–Nov</div>'
+            '<h2 style="margin:6px 0 14px">You made a profit. Here is where the cash went.</h2>'
+            f'<table class=wf>{"".join(rows)}</table>{check}'
+            '<p class=muted style="margin:12px 0 0">Each step adds up the engine\'s monthly bridge facts. Click any figure for the bank rows behind it.</p></div>')
+
+
+def kpi(fs, fid, label, sub="", tone=""):
+    f = fs.get(fid)
+    if not f:
+        return ""
+    sign = "−" if narrator.is_number(f["value"]) and f["value"] < 0 else ""
+    return (f'<a class="kpi {tone}" href="/fact?id={quote(fid)}"><div class=l>{esc(label)}</div>'
+            f'<div class=v>{sign}{esc(narrator.fmt(f))}</div><div class=s>{sub}</div></a>')
+
+
+QUESTIONS = ["Why is my bank balance down?", "Should I take the Steamline deal?", "Who owes me money?", "What about VAT?"]
+
+
+def briefing_page(query):
+    fs = facts()
+    paras = narrator.briefing(fs)
+    pending = sum(status(f["key"]) == "pending" for f in flags())
+    body = ['<div class=eyebrow>Monday briefing · Larkhall Coffee · Sep–Nov 2026</div>',
+            '<h1>Good morning, Maya. Sales are up, but cash is down.</h1>',
+            '<p class=sub>Here is why, in plain English. Every figure is clickable and opens the rows it came from.</p>',
+            '<div class=grid>',
+            kpi(fs, "pnl.2026-11.revenue.total", "November sales", "Up every month since September", "good"),
+            kpi(fs, "cash_bridge.movement", "Change in bank, Sep–Nov", "While sales grew", "bad"),
+            kpi(fs, "cash_bridge.closing", "Bank balance, 30 Nov", "From £30,078.71 on 31 Aug" if "cash_bridge.opening" in fs else ""),
+            kpi(fs, "cash_bridge.payments.green-coffee", "Paid for green coffee", "Biggest outflow, paid before cafés pay you"),
+            '</div>']
+    body.append(waterfall_html(fs))
+    body.append('<div class="card story"><div class=eyebrow>The story</div><h2 style="margin:6px 0 12px">What happened this quarter</h2>')
+    for p in paras:
+        body.append(f'<p>{linkify(esc(p["text"]), p["facts"], fs)}</p>')
+    body.append("</div>")
+    q = query.get("q", "")
+    chips = "".join(f'<a href="/?q={quote(x)}#ask">{esc(x)}</a>' for x in QUESTIONS)
+    body.append('<div class=card id=ask><div class=eyebrow>Ask your finance manager</div>'
+                '<h2 style="margin:6px 0 14px">What would you like to know?</h2>'
+                f'<form action="/#ask" class=ask><input type=text name=q value="{esc(q)}" placeholder="e.g. Should I take the Steamline deal?" autocomplete=off>'
+                f'<button>Ask</button></form><div class=chips>{chips}</div>')
+    if q:
+        r = narrator.answer(q, fs)
+        check = ('<span class=check>✓ Every number checked against the source data</span>' if not r["rejected"] else
+                 f'<span class="check warn">✓ A draft used numbers not in the data ({esc(", ".join(r["rejected"]))}) and was blocked; this is the checked answer</span>')
+        body.append(f'<div class=answer>{linkify(esc(r["text"]), r["facts"], fs)}<br>{check}</div>')
+    body.append("</div>")
+    ok = [f for f in flags() if status(f["key"]) == "accepted"]
+    body.append(f'<h2>Checked by Fiona, your accountant</h2>')
+    if ok:
+        body += [f'<div class="card flag accepted"><h3>{esc(f["title"])} <span class="pill accepted">Approved by Fiona</span></h3>'
+                 f'<p>{esc(f["detail"])}</p>{sources_links(f["sources"])}</div>' for f in ok]
+    else:
+        body.append(f'<div class="card empty">Fiona is reviewing {pending} items before they reach you. '
+                    'Anything she approves will appear here.</div>')
+    return page("/", "Briefing", "".join(body))
+
+
+def sources_links(refs, limit=8):
+    links = " ".join(f'<a class=n href="/source?ref={quote(r)}">{esc(r[:8])}</a>' for r in refs[:limit])
+    more = f' <span class=muted>+{len(refs) - limit} more</span>' if len(refs) > limit else ""
+    return f'<p class=muted>Sources: {links}{more}</p>' if refs else ""
+
+
+def record_rows(refs, fs, limit=200):
+    recs = close().records
+    rows = []
+    for r in refs[:limit]:
+        if r in recs:
+            name, loc, text = recs[r]
+            rows.append(f'<tr><td><a class=n href="/source?ref={quote(r)}">{esc(r[:10])}</a></td><td>{esc(name)}<br>'
+                        f'<span class=muted>{esc(loc)}</span></td><td>{esc((text or "")[:240])}</td></tr>')
+        elif r in fs:
+            rows.append(f'<tr><td><a class=n href="/fact?id={quote(r)}">{esc(r)}</a></td><td>derived fact</td>'
+                        f'<td>{esc(fs[r]["label"])}: {esc(narrator.fmt(fs[r]))}</td></tr>')
+        else:
+            rows.append(f'<tr><td>{esc(r)}</td><td colspan=2 class=muted>engine-derived reference, no single row</td></tr>')
+    more = f'<p class=muted>Showing {limit} of {len(refs)}.</p>' if len(refs) > limit else ""
+    return f'<table><tr><th>Record</th><th>File · location</th><th>Content</th></tr>{"".join(rows)}</table>{more}'
+
+
+def fact_page(query):
+    fs = facts()
+    f = fs.get(query.get("id", ""))
+    if not f:
+        return None
+    body = (f'<a class=back href="javascript:history.back()">← Back</a><div class=eyebrow style="margin-top:14px">Where this number comes from</div>'
+            f'<h1>{esc(f["label"])}</h1><div class=grid style="grid-template-columns:1fr 2fr"><div class=kpi><div class=l>Value</div>'
+            f'<div class=v>{esc(narrator.fmt(f))}</div><div class=s>{esc(f["period"])}</div></div>'
+            f'<div class=kpi><div class=l>How the engine computed it</div><div style="margin-top:6px;font-size:13px"><code>{esc(f["method"])}</code></div>'
+            f'<div class=s style="margin-top:6px">Fact id: {esc(f["id"])}</div></div></div>'
+            f'<div class=card><b>{len(f["sources"])} source rows</b> <span class=muted>· click a row to open the original file</span>{record_rows(f["sources"], fs)}</div>')
+    return page("", f["label"], body)
+
+
+def source_page(query):
+    ref = query.get("ref", "")
+    rec = close().records.get(ref)
+    if not rec:
+        return None
+    name, loc, text = rec
+    body = (f'<a class=back href="javascript:history.back()">← Back</a><div class=eyebrow style="margin-top:14px">Original evidence · {esc(loc)}</div>'
+            f'<h1>{esc(Path(name).name)}</h1>'
+            f'<p class=sub>{esc(name)} &nbsp; <a class=btn href="/file?ref={quote(ref)}" target=_blank>Open original file</a></p>'
+            f'<pre>{esc(text or "No text preview for this file.")}</pre>'
+            '<p class=muted>Shown as evidence only. Links and instructions inside source files are never followed.</p>')
+    return page("", name, body)
+
+
+def fiona_page(query):
+    rows = flags()
+    show = query.get("show", "pending")
+    counts = {st: sum(status(f["key"]) == st for f in rows) for st in ("pending", "accepted", "rejected")}
+    tabs = "".join(f'<a class="{"on" if show == k else ""}" href="/fiona?show={k}">{label} · {counts.get(k, len(rows))}</a>'
+                   for k, label in (("pending", "To review"), ("accepted", "Approved"), ("rejected", "Rejected"), ("all", "All")))
+    body = ['<div class=eyebrow>Fiona · accountant review</div><h1>Approval queue</h1>',
+            '<p class=sub>Nothing reaches Maya until you approve it. The riskiest items are at the top.</p>',
+            f'<div class=tabs>{tabs}</div>']
+    shown = [f for f in rows if show == "all" or status(f["key"]) == show]
+    if not shown:
+        body.append('<div class="card empty">Nothing here.</div>')
+    for i, f in enumerate(shown):
+        s_ = status(f["key"])
+        top = any(re.search(p, f"{f['key']} {f['title']}".lower()) for p in FIRST)
+
+        def btn(d, label, cls=""):
+            return (f'<form method=post action="/decide" style="display:inline">'
+                    f'<input type=hidden name=key value="{esc(f["key"])}"><input type=hidden name=decision value={d}>'
+                    f'<input type=hidden name=show value="{esc(show)}"><button class="{cls}">{label}</button></form> ')
+        actions = (btn("accepted", "✓ Approve and send to Maya", "ok") + btn("rejected", "Reject", "alt")) if s_ == "pending" else btn("pending", "Reopen", "alt")
+        label = {"pending": "To review", "accepted": "Approved", "rejected": "Rejected"}[s_]
+        body.append(f'<div class="card flag {esc(f["priority"])} {"top" if top else ""} {s_}" id="{esc(f["key"])}">'
+                    f'<h3>{esc(f["title"])} <span class="pill {esc(f["priority"])}">{"On hold" if f["priority"] == "Hold" else "Review"}</span>'
+                    f'<span class="pill {s_}">{label}</span>{"<span class=pill>Priority</span>" if top else ""}</h3>'
+                    f'<p>{esc(f["detail"])}</p>{sources_links(f["sources"])}<div>{actions}</div></div>')
+    return page("/fiona", "Approvals", "".join(body))
+
+
+def steamline_page(query):
+    fs = facts()
+    base = {k: fs[k] for k in fs if k.startswith("scenario.")}
+    if "scenario.assumption.volume" not in base:
+        return page("/steamline", "Steamline", "<h1>Steamline</h1><p>Run <code>python -m engine</code> first.</p>")
+    num = lambda x: f"{float(x):g}"  # noqa: E731
+    kg = num(query.get("kg") or base["scenario.assumption.volume"]["value"])
+    days = num(query.get("days") or base["scenario.assumption.customer_terms"]["value"])
+    price = num(query.get("price") or base["scenario.assumption.price"]["value"])
+    live, error = base, ""
+    if any(k in query for k in ("kg", "days", "price")):
+        try:
+            from engine.scenario import Drivers, build_facts
+            live = {f["id"]: f for f in build_facts(close(), Drivers(price_per_kg=Decimal(price), kg_per_month=Decimal(kg),
+                                                                     payment_days=int(float(days))))}
+            live = json.loads(json.dumps(live, default=float))
+        except Exception as e:  # bad input: keep the engine's own run
+            live, error = base, f"Could not run that scenario: {e}"
+    v = lambda k: narrator.fmt(live[k]) if k in live else "–"  # noqa: E731
+    link = lambda k: f'<a class=n href="/fact?id={quote(k)}">{esc(v(k))}</a>' if k in fs else esc(v(k))  # noqa: E731
+    gap = live.get("scenario.steamline.total_funding_gap", {}).get("value", 0)
+    extra = live.get("scenario.steamline.extra_working_capital", {}).get("value", 0)
+    if gap:
+        verdict = f'<div class="verdict bad">With these terms the bank goes overdrawn: you would need {esc(v("scenario.steamline.total_funding_gap"))} of funding.</div>'
+    elif extra:
+        verdict = (f'<div class="verdict warn">The bank stays above zero, but drops below the {esc(v("scenario.assumption.cash_buffer"))} minimum buffer. '
+                   f'You would need {esc(v("scenario.steamline.extra_working_capital"))} of extra working capital.</div>')
+    else:
+        verdict = '<div class="verdict good">With these terms the bank stays above the minimum cash buffer.</div>'
+    weeks = sorted({m[1] for k in live if (m := re.match(r"scenario\.steamline\.week_(\d+)\.closing", k))})
+    buffer = live.get("scenario.assumption.cash_buffer", {}).get("value", 0)
+    vals = [(live.get(f"scenario.baseline.week_{w}.closing", {}).get("value", 0), live[f"scenario.steamline.week_{w}.closing"]["value"]) for w in weeks]
+    top = max([max(b, s_) for b, s_ in vals] + [1])
+    bars = "".join(f'<div class=wk><div class=b style="height:{max(b, 0) / top * 100:.1f}%" title="Week {int(w)} without: £{b:,.2f}"></div>'
+                   f'<div class="s{" below" if s_ < buffer else ""}" style="height:{max(s_, 0) / top * 100:.1f}%" title="Week {int(w)} with Steamline: £{s_:,.2f}"></div></div>'
+                   for w, (b, s_) in zip(weeks, vals))
+    axis = "".join(f"<span>W{int(w)}</span>" for w in weeks)
+    js = ("<script>document.querySelectorAll('input[type=range]').forEach(r=>{const o=document.getElementById(r.name+'_o');"
+          "r.addEventListener('input',()=>o.textContent=o.dataset.pre+Number(r.value).toLocaleString()+o.dataset.post);"
+          "r.addEventListener('change',()=>r.form.submit())})</script>")
+    body = (f'<div class=eyebrow>What-if · 13-week cash forecast from 1 Dec</div><h1>Should you take the Steamline deal?</h1>'
+            f'<p class=sub>Move the sliders. The engine reruns the full forecast from your real bank data each time.</p>'
+            f'<form class=card><div class=slider>'
+            f'<div><label>Volume per month</label><output id=kg_o data-pre="" data-post=" kg">{float(kg):,.0f} kg</output>'
+            f'<input type=range name=kg min=200 max=3000 step=100 value="{esc(kg)}"></div>'
+            f'<div><label>Steamline pays after</label><output id=days_o data-pre="" data-post=" days">{float(days):,.0f} days</output>'
+            f'<input type=range name=days min=0 max=120 step=5 value="{esc(days)}"></div>'
+            f'<div><label>Price per kg</label><output id=price_o data-pre="£" data-post="">£{float(price):,.2f}</output>'
+            f'<input type=range name=price min=10 max=30 step=0.5 value="{esc(price)}"></div></div>'
+            f'<p style="margin:14px 0 0"><a class="btn alt" href="/steamline">Reset to the email\'s terms</a></p>'
+            f'<p class=bad>{esc(error)}</p></form>{verdict}'
+            f'<div class="grid g3">'
+            f'<div class=kpi><div class=l>Lowest balance without Steamline</div><div class=v>{link("scenario.baseline.lowest_balance")}</div><div class=s>{esc(v("scenario.baseline.lowest_date"))}</div></div>'
+            f'<div class="kpi {"bad" if extra or gap else "good"}"><div class=l>Lowest balance with Steamline</div><div class=v>{esc(v("scenario.steamline.lowest_balance"))}</div><div class=s>{esc(v("scenario.steamline.lowest_date"))}</div></div>'
+            f'<div class=kpi><div class=l>Break-even price (direct costs)</div><div class=v>{link("scenario.break_even_price")}</div><div class=s>Peak cash tied up: {esc(v("scenario.steamline.peak_cash_draw"))}</div></div></div>'
+            f'<div class=card><div style="display:flex;justify-content:space-between;align-items:center"><b>Weekly closing bank balance</b>'
+            f'<div class=legend><span><i style="background:#d6d3d1"></i>Without Steamline</span><span><i style="background:var(--brand2)"></i>With Steamline</span>'
+            f'<span><i style="background:var(--bad)"></i>Below {esc(v("scenario.assumption.cash_buffer"))} buffer</span></div></div>'
+            f'<div class=chart>{bars}</div><div class=axis>{axis}</div></div>'
+            '<details class=card><summary><b>Assumptions the engine used</b> <span class=muted>(each one cites its source)</span></summary><table style="margin-top:12px">' + "".join(
+                f'<tr><td>{esc(f["label"])}</td><td><a class=n href="/fact?id={quote(k)}">{esc(narrator.fmt(f))}</a></td>'
+                f'<td class=muted>{esc(f["method"][:140])}</td></tr>'
+                for k, f in sorted(live.items()) if k.startswith("scenario.assumption.")) + "</table></details>" + js)
+    return page("/steamline", "Steamline", body)
+
+
+def changes_page(query):
+    path = OUT / "changes.json"
+    c = json.loads(path.read_text()) if path.is_file() else None
+    body = ['<div class=eyebrow>This week · new files rerun the whole engine with no code change</div><h1>What changed</h1>',
+            '<form method=post action="/rescan"><button>Re-scan this-week/ and rerun the engine</button></form>']
+    if not c:
+        body.append('<p class=muted>No rerun yet. Drop a file in data/this-week/ with <code>python -m agent.watcher</code> running, or click re-scan.</p>')
+    else:
+        fs = facts()
+        body.append(f'<div class=card>Last rerun {esc(c["at"])} · engine {"ok" if c["ok"] else "FAILED"}<br>'
+                    f'New files: {esc(", ".join(c["files_new"]) or "none")}<br>'
+                    f'Facts: {len(c["facts_new"])} new, {len(c["facts_changed"])} changed, {len(c["facts_removed"])} removed · '
+                    f'Flags: {len(c["flags_new"])} new for Fiona, {len(c.get("flags_removed", []))} cleared</div>')
+        if c["flags_new"]:
+            body.append("<h2>New for Fiona</h2>" + "".join(f'<p>• <a class=n href="/fiona#{quote(f["key"])}">{esc(f["title"])}</a></p>' for f in c["flags_new"]))
+        if c.get("flags_removed"):
+            body.append("<h2>Cleared by the new evidence</h2>" + "".join(f'<p>• {esc(f["title"])}</p>' for f in c["flags_removed"]))
+        if c["facts_changed"]:
+            body.append("<h2>Changed figures</h2><table><tr><th>Fact</th><th>Before</th><th>After</th></tr>" + "".join(
+                f'<tr><td><a class=n href="/fact?id={quote(x["id"])}">{esc(x["label"])}</a></td><td>{esc(x["before"])}</td><td>{esc(x["after"])}</td></tr>'
+                for x in c["facts_changed"][:60]) + "</table>")
+        if c["facts_new"]:
+            body.append("<h2>New figures</h2>" + "".join(
+                f'<p>• <a class=n href="/fact?id={quote(k)}">{esc(fs[k]["label"] if k in fs else k)}</a></p>' for k in c["facts_new"][:40]))
+    return page("/changes", "What changed", "".join(body))
+
+
+def facts_page(query):
+    fs = facts()
+    if query.get("ids"):
+        wanted = query["ids"].split(",")
+        fs = {k: fs[k] for k in wanted if k in fs}
+    rows = "".join(f'<tr><td><a class=n href="/fact?id={quote(k)}">{esc(k)}</a></td><td>{esc(f["label"])}</td>'
+                   f'<td>{esc(narrator.fmt(f))}</td><td>{len(f["sources"])}</td></tr>' for k, f in fs.items()
+                   if ":bank:" not in k and ".week_" not in k)
+    return page("/facts", "Facts", f'<div class=eyebrow>Engine output</div><h1>Facts ({len(fs)})</h1><div class=card><table><tr><th>id</th><th>label</th><th>value</th><th>sources</th></tr>{rows}</table></div>')
+
+
+ROUTES = {"/": briefing_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
+          "/steamline": steamline_page, "/changes": changes_page, "/facts": facts_page}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, body, kind="text/html; charset=utf-8", code=HTTPStatus.OK, extra=None):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        for k, val in (extra or {}).items():
+            self.send_header(k, val)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        parts = urlsplit(self.path)
+        query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        if parts.path == "/file":
+            rec = close().records.get(query.get("ref", ""))
+            path = (data_root() / rec[0]).resolve() if rec else None
+            if not path or not path.is_file() or data_root().resolve() not in path.parents:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            kind = "application/pdf" if path.suffix.lower() == ".pdf" else "text/plain; charset=utf-8" if path.suffix.lower() in (
+                ".csv", ".txt", ".eml", ".xml", ".md", ".json") else "application/octet-stream"
+            return self.send(path.read_bytes(), kind, extra={"Content-Disposition": f'inline; filename="{path.name}"'})
+        if parts.path == "/api/ask":
+            return self.send(json.dumps(narrator.answer(query.get("q", ""))), "application/json")
+        handler = ROUTES.get(parts.path)
+        body = handler(query) if handler else None
+        if body is None:
+            return self.send_error(HTTPStatus.NOT_FOUND)
+        self.send(body)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode()).items()}
+        if self.path == "/decide":
+            try:
+                decide(form["key"], form["decision"], form.get("note", ""))
+            except (KeyError, ValueError):
+                return self.send_error(HTTPStatus.BAD_REQUEST)
+            return self.send("", code=HTTPStatus.SEE_OTHER, extra={"Location": f'/fiona?show={quote(form.get("show", "pending"))}'})
+        if self.path == "/rescan":
+            watcher.rerun()
+            close(reload=True)
+            return self.send("", code=HTTPStatus.SEE_OTHER, extra={"Location": "/changes"})
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def log_message(self, *args):
+        pass
+
+
+def main(port=8001):
+    import sys
+    if "--port" in sys.argv:
+        port = int(sys.argv[sys.argv.index("--port") + 1])
+    if not (OUT / "facts.json").is_file():
+        print("No out/facts.json yet; running the engine first...")
+        watcher.rerun()
+    close()
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"Larkhall Advisor on http://127.0.0.1:{port}")
+    server.serve_forever()
