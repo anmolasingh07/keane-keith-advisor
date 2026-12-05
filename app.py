@@ -164,7 +164,8 @@ def payout_detail(result, payout):
     bank = (evidence(result, payout["bank"]) if payout["bank"] else
             a(url(result, "review"), "No unique match · open Fiona’s queue", "ref"))
     rows = "".join(
-        f'<tr><td>{esc(r["reporting_category"])}</td><td>{esc(r["description"])}</td><td>{gbp(money(r["gross"]))}</td>'
+        f'<tr><td>{esc(r["reporting_category"])}</td><td>{esc(r.get("description") or r["balance_transaction_id"])}</td>'
+        f'<td>{gbp(money(r["gross"]))}</td>'
         f'<td>{gbp(money(r["fee"]))}</td><td>{gbp(money(r["net"]))}</td><td>{evidence(result, ref, short=True)}</td></tr>'
         for r, ref in payout["rows"])
     content = (a(url(result, "payouts"), "← All payouts", "back") + f'<div class="metrics">{stats}</div>'

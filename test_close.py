@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from app import Handler, Workspace
+from app import Handler, Workspace, payout_detail
 from close import Close, D, boxes
 
 
@@ -115,6 +115,23 @@ class ReconciliationTests(unittest.TestCase):
             sale = next(row for row in result.entries[6] if row["label"].endswith("2026-11-29"))
             self.assertEqual(sale["amount"], D("100"))
             self.assertEqual(len(sale["refs"]), 2)
+
+    def test_stripe_description_is_optional_for_activity_and_payout(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            shutil.copytree(DATA, data)
+            week = data / "this-week/larkhall"
+            header = "balance_transaction_id,created,currency,fee,gross,net,reporting_category"
+            row = "tx-no-description,2026-11-30,GBP,1,42,41,charge"
+            (week / "activity.csv").write_text(f"{header}\n{row}\n", encoding="utf-8")
+            (week / "payout.csv").write_text(
+                f"automatic_payout_id,automatic_payout_effective_at,{header}\n"
+                f"po-no-description,2026-12-04,{row}\n", encoding="utf-8")
+            result = Close(data, "open")
+            self.assertEqual(result.return_boxes[5], self.draft.return_boxes[5] + D("42"))
+            self.assertEqual(result.return_boxes[6], self.draft.return_boxes[6] + D("1"))
+            payout = next(p for p in result.payouts if p["id"] == "po-no-description")
+            self.assertIn("tx-no-description", payout_detail(result, payout))
 
     def test_http_vat_source_and_review(self):
         with TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:

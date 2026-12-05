@@ -319,7 +319,8 @@ class Close:
                     self.flag("Stripe dispute", f"{ident}: £{abs(gross):,.2f} held out of sales adjustments until confirmed final.",
                               refs)
                 else:
-                    self.add(6, r["description"], gross, refs, "Zero-rated beans; Stripe activity date, before fees.")
+                    self.add(6, r.get("description") or ident, gross, refs,
+                             "Zero-rated beans; Stripe activity date, before fees.")
                 if fee:
                     self.add(7, f"Stripe fee · {ident}", fee, refs, "Processing fee; no input VAT claimed.")
             except (TypeError, KeyError, ValueError, ArithmeticError):
