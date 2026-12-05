@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
 esc = lambda v: html.escape(str(v), quote=True)  # noqa: E731
 _lock = threading.Lock()
+_who = threading.local()  # demo login: "maya", "fiona" or None (tests and direct calls see everything)
+USERS = {"maya": ("Maya Fernandes", "Owner · Larkhall Coffee", "/"), "fiona": ("Fiona", "Accountant · Keane & Keith", "/fiona")}
 
 # Flags Fiona should see first, in this order (matched on key or title).
 FIRST = [r"vat-estimate", r"bank change|bank details", r"embedded instructions", r"lcr-1247", r"okonjo", r"stripe dispute"]
@@ -135,6 +137,12 @@ button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;colo
 .action{margin-top:16px;padding:12px 16px;border-radius:12px;background:var(--warnbg);color:#5c3d00;font-size:14.5px}
 .action b{margin-right:6px}
 @media(max-width:800px){.pcards{grid-template-columns:1fr}}
+.user{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600}
+.login{max-width:760px;margin:60px auto;text-align:center} .who2{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:28px}
+.acct{display:block;text-align:left;background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px;text-decoration:none;color:inherit;transition:.15s}
+.acct:hover{border-color:var(--brand2);transform:translateY(-2px);box-shadow:0 6px 18px #0000000f}
+.acct .av{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;font-size:18px}
+.acct h3{margin:14px 0 2px;font-size:18px} .acct ul{padding-left:18px;color:var(--muted);font-size:14px;margin:12px 0 16px}
 .flag{border-left:4px solid #d6d3d1} .flag.Hold{border-left-color:var(--bad)} .flag.top{border-left-color:var(--brand2)}
 .flag.accepted{border-left-color:var(--good);opacity:.85} .flag.rejected{opacity:.55}
 .flag h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -165,15 +173,20 @@ NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), (
 def page(path, title, body):
     pending = sum(status(f["key"]) == "pending" for f in narrator.load_flags(OUT))
     links, who = [], None
+    me = getattr(_who, "role", None)
     for h, t, role in NAV:
-        if role != who:
+        if me and role != me:
+            continue
+        if role != who and not me:
             links.append(f'<span class=who>{"Maya · owner" if role == "maya" else "Fiona · accountant"}</span>')
             who = role
         badge = f' <span class=badge>{pending}</span>' if h == "/fiona" and pending else ""
         links.append(f'<a class="t{" on" if h == path else ""}" href="{h}">{t}{badge}</a>')
     return (f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<title>{esc(title)} · Larkhall Advisor</title><style>{CSS}</style>"
-            f"<header><div class=nav><a class=logo href='/'><i></i>Larkhall Advisor</a>{''.join(links)}</div></header>"
+            f"<header><div class=nav><a class=logo href='{USERS[me][2] if me else '/'}'><i></i>Larkhall Advisor</a>{''.join(links)}"
+            + (f"<span style='margin-left:auto' class=user>{esc(USERS[me][0])} <span class=muted>· demo</span> "
+               f"<a class='t' href='/logout'>Switch user</a></span>" if me else "") + "</div></header>"
             f"<main>{body}</main></html>")
 
 
@@ -625,6 +638,22 @@ def facts_page(query):
     return page("/facts", "Facts", f'<div class=eyebrow>Engine output</div><h1>Facts ({len(fs)})</h1><div class=card><table><tr><th>id</th><th>label</th><th>value</th><th>sources</th></tr>{rows}</table></div>')
 
 
+def login_page(query):
+    def card(key, color, bullets):
+        name, role, _ = USERS[key]
+        lis = "".join(f"<li>{b}</li>" for b in bullets)
+        return (f'<a class=acct href="/login?as={key}"><div class=av style="background:{color}">{name[0]}</div>'
+                f'<h3>{esc(name)}</h3><div class=muted>{esc(role)}</div><ul>{lis}</ul><span class=btn>Sign in as {esc(name.split()[0])}</span></a>')
+    return ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>Sign in · Larkhall Advisor</title><style>{CSS}</style><main><div class=login>"
+            "<div class=logo style='justify-content:center;font-size:20px'><i></i>Larkhall Advisor</div>"
+            "<h1 style='margin-top:22px'>Who's signing in?</h1><p class=sub>Your finance manager, supervised by your accountant.</p>"
+            "<div class=who2>"
+            + card("maya", "linear-gradient(135deg,#8a4b22,#c9884a)", ["Monday briefing", "Ask about your business", "Steamline what-if"])
+            + card("fiona", "linear-gradient(135deg,#2f5d50,#5c9a85)", ["Approval queue", "Ask in accountant mode", "What changed this week"])
+            + "</div><p class=muted style='margin-top:26px'>Demo sign-in: no password or real accounts.</p></div></main></html>")
+
+
 ROUTES = {"/": briefing_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
           "/steamline": steamline_page, "/changes": changes_page, "/facts": facts_page}
 
@@ -658,6 +687,18 @@ class Handler(BaseHTTPRequestHandler):
         if parts.path in ("/ask", "/api/ask"):
             r = ask.answer(query.get("q", query.get("question", "")), "accountant" if query.get("mode") == "accountant" else "owner")
             return self.send(json.dumps(r, default=str), "application/json")
+        if parts.path == "/login":
+            if query.get("as") in USERS:
+                return self.send("", code=HTTPStatus.SEE_OTHER, extra={
+                    "Location": USERS[query["as"]][2], "Set-Cookie": f"demo_user={query['as']}; Path=/; SameSite=Lax"})
+            return self.send(login_page(query))
+        if parts.path == "/logout":
+            return self.send("", code=HTTPStatus.SEE_OTHER, extra={
+                "Location": "/login", "Set-Cookie": "demo_user=; Path=/; Max-Age=0"})
+        role = re.search(r"(?:^|;\s*)demo_user=(maya|fiona)", self.headers.get("Cookie", ""))
+        _who.role = role[1] if role else None
+        if not _who.role and parts.path in ROUTES:
+            return self.send("", code=HTTPStatus.SEE_OTHER, extra={"Location": "/login"})
         handler = ROUTES.get(parts.path)
         body = handler(query) if handler else None
         if body is None:
