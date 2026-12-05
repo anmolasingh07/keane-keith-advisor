@@ -46,10 +46,13 @@ class AdviceFlagTests(unittest.TestCase):
         self.assertIn("green coffee is zero-rated under VAT Notice 701/14", flag["detail"])
         self.assertEqual(self.evidence(flag), {
             ("bluebell_coffee_imports_BCI-5512.pdf", "page 1"), ("2026-11.csv", "row 11"),
+            ("BCI-5512.xml", "whole file"),
             ("bluebell_coffee_imports_BCI-5478.pdf", "page 1"),
             ("Larkhall accounts 2026-27.xlsx", "Costs!A61"),
             ("Larkhall accounts 2026-27.xlsx", "Green coffee!A11"),
         })
+        xml_ref = next(ref for ref in flag["sources"] if self.close.records[ref][0].endswith(".xml"))
+        self.assertEqual(self.close.records[xml_ref][0], "clients/larkhall/bills/e-invoices/BCI-5512.xml")
         self.assertIn(flag, build_flags(self.close))
 
     def test_bluebell_corrected_box_four_cites_each_input_vat_document(self):

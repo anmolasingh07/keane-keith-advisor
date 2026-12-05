@@ -54,8 +54,9 @@ def _bluebell(close: Close) -> tuple[list[Fact], Flag] | None:
     entry = posted[0]
     xml_path = close.root / "bills" / "e-invoices" / f"{ident}.xml"
     try:
-        xml = ElementTree.parse(xml_path).getroot()
-    except (OSError, ElementTree.ParseError):
+        xml_text = xml_path.read_text(encoding="utf-8")
+        xml = ElementTree.fromstring(xml_text)
+    except (OSError, UnicodeError, ElementTree.ParseError):
         return None
     if xml.findtext("cbc:ID", namespaces=UBL) != ident or xml.findtext(
         "cbc:DocumentCurrencyCode", namespaces=UBL
@@ -81,6 +82,7 @@ def _bluebell(close: Close) -> tuple[list[Fact], Flag] | None:
                 if ref in entry["refs"] and amount < ZERO]
     if len(payments) != 1 or -payments[0][0] != xml_payable:
         return None
+    xml_ref = close.source(xml_path, "whole file", xml_text)
     workbook_refs = [ref for tab, column in (("Costs", 3), ("Green coffee", 2))
                      for row, ref in close.workbook.get(tab, []) if row[column] == ident]
     precedent = [ref for ref, (file, locator, _) in close.records.items()
@@ -98,7 +100,7 @@ def _bluebell(close: Close) -> tuple[list[Fact], Flag] | None:
         f"The PDF bill is the basis for the disputed Box 4 input VAT. The Peppol e-invoice "
         f"{xml_path.name} shows zero-rated green coffee (category {category}, {rate.normalize():f}% VAT), "
         f"and its £{xml_payable:,.2f} total matches the bank payment.{precedent_detail}",
-        entry["refs"] + workbook_refs + [payments[0][1]] + precedent, priority="Hold",
+        entry["refs"] + [xml_ref, payments[0][1]] + workbook_refs + precedent, priority="Hold",
     )
 
     refs, terms = [], []
