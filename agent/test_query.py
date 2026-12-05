@@ -94,6 +94,19 @@ class QueryTest(unittest.TestCase):
         text = narrator.fill("Wholesale brought in {fact:%s} of {fact:%s}." % (top, r["total"]["id"]), ledger)[0]
         self.assertEqual(narrator.validate(text, ledger), [])
 
+    def test_query_results_feed_calc_through_the_ledger(self):
+        from agent.calc import calc
+        from agent.ledger import Ledger
+        ledger = Ledger(dict(self.facts))
+        r = query.run_tool("query_sales", {"group_by": "channel"}, self.facts, ledger)
+        top, total = r["groups"][0]["id"], r["total"]["id"]
+        self.assertEqual(ledger.get(top)["value"], r["groups"][0]["value"])
+        share = calc("share", [top, total], ledger)
+        self.assertEqual(float(share["value"]), r["groups"][0]["share_pct"])
+        self.assertTrue(set(ledger.get(top)["sources"]) <= set(share["sources"]))
+        text = "Wholesale is %s, %s of sales." % (narrator.fmt(ledger.get(top)), narrator.fmt(share))
+        self.assertEqual(narrator.validate(text, self.facts, ledger), [])
+
     def test_list_fact_groups_and_synonym_search(self):
         groups = {g["group"] for g in query.list_fact_groups(self.facts)}
         self.assertTrue({"pnl.revenue", "cash_bridge.movement"} <= groups)
