@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Iterable
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import PurePosixPath
 import re
 from typing import NamedTuple
@@ -306,7 +306,57 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
                  sales,
                  "Subtract total sourced costs from total sourced revenue, including Close's market hot-drinks VAT. This is not final accrual profit.",
                  deducted=expenses)
+    facts.extend(_quarter_facts(facts, months))
     return facts, flags
+
+
+def _quarter_facts(facts: list[Fact], months: list[str]) -> list[Fact]:
+    by_id = {fact["id"]: fact for fact in facts}
+    first, last = months[0], months[-1]
+    period = f"{first}/{last}"
+    names = {channel: label for channel, (label, _) in CHANNELS.items()} | {"total": "Total sourced"}
+    quarter: list[Fact] = []
+
+    def add(key: str, label: str, value: Decimal, unit: str, inputs: list[str], expression: str,
+            explanation: str) -> None:
+        refs = list(dict.fromkeys(ref for fact_id in inputs for ref in by_id[fact_id]["sources"]))
+        quarter.append(Fact(id=f"pnl.quarter.{key}", label=label, period=period, value=value, unit=unit,
+                            sources=refs, method=f"calc: {expression} # {explanation}"))
+        by_id[f"pnl.quarter.{key}"] = quarter[-1]
+
+    def ref(fact_id: str) -> str:
+        return f'fact("{fact_id}")'
+
+    def percent(numerator: Decimal, denominator: Decimal) -> Decimal:
+        return (numerator / denominator * 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+    for channel, name in names.items():
+        monthly = [f"pnl.{month}.revenue.{channel}" for month in months]
+        if not all(fact_id in by_id for fact_id in monthly):
+            continue
+        add(f"revenue.{channel}", f"{name} revenue, {first} to {last}",
+            sum((by_id[fact_id]["value"] for fact_id in monthly), Decimal("0")), "GBP", monthly,
+            " + ".join(map(ref, monthly)), "Sum the monthly sourced revenue facts, net of VAT.")
+        start, end = by_id[monthly[0]]["value"], by_id[monthly[-1]]["value"]
+        add(f"change.{channel}", f"{name} revenue change, {first} to {last}", end - start, "GBP",
+            [monthly[-1], monthly[0]], f"{ref(monthly[-1])} - {ref(monthly[0])}",
+            f"Subtract {first} revenue from {last} revenue.")
+        add(f"growth.{channel}", f"{name} revenue growth, {first} to {last}", percent(end - start, start),
+            "percent", [monthly[-1], monthly[0]],
+            f"pennies(({ref(monthly[-1])} - {ref(monthly[0])}) / percent({ref(monthly[0])}))",
+            f"Change from {first} to {last} as a percentage of {first} revenue, rounded half up to 2dp.")
+
+    total = "pnl.quarter.revenue.total"
+    if total in by_id:
+        for channel, name in names.items():
+            revenue = f"pnl.quarter.revenue.{channel}"
+            if channel == "total" or revenue not in by_id:
+                continue
+            add(f"share.{channel}", f"{name} share of revenue, {first} to {last}",
+                percent(by_id[revenue]["value"], by_id[total]["value"]), "percent", [revenue, total],
+                f"pennies({ref(revenue)} / percent({ref(total)}))",
+                "Channel quarter revenue as a percentage of total quarter revenue, rounded half up to 2dp.")
+    return quarter
 
 
 run = build
