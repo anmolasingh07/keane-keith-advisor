@@ -107,6 +107,26 @@ class ReconciliationTests(unittest.TestCase):
             self.assertTrue(workspace.decide("open", issue["key"], "rejected"))
             self.assertEqual(Workspace(DATA, db).get("open").return_boxes, self.draft.return_boxes)
 
+    def test_truncated_duplicates_do_not_block_complete_payout(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            shutil.copytree(DATA, data)
+            stripe = data / "clients/larkhall/stripe"
+            with (stripe / "payout_reconciliation_2026-09.csv").open(newline="") as source:
+                reader = csv.reader(source)
+                header, row = next(reader), next(reader)
+            for path in (stripe / "00-short.csv", data / "this-week/larkhall/short.csv"):
+                with path.open("w", newline="") as output:
+                    csv.writer(output).writerows((header, row[:5]))
+
+            result = Close(data, "open")
+            payout = next(p for p in result.payouts if p["id"] == row[header.index("automatic_payout_id")])
+            original = next(p for p in self.draft.payouts if p["id"] == payout["id"])
+            self.assertIsNotNone(payout["bank"])
+            self.assertEqual(payout["bank"], original["bank"])
+            self.assertEqual(payout["rows"], original["rows"])
+            self.assertNotIn("Truncated Stripe payout row", {item["title"] for item in result.issues.values()})
+
     def test_tillpoint_counts_repeat_lines_but_not_repeat_export(self):
         with TemporaryDirectory() as tmp:
             data = Path(tmp) / "data"

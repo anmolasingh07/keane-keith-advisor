@@ -101,7 +101,7 @@ class Close:
                     self.read_incoming(path)
         bank_keys = set()
         payout_rows = {}
-        incomplete_payouts = set()
+        truncated_payout_rows = []
         till_rows = {}
         for kind, rows in csv_files:
             till_occurrences = defaultdict(int)
@@ -116,9 +116,7 @@ class Close:
                     elif kind in ("stripe", "payout"):
                         if kind == "payout":
                             if any(r[k] is None for k in PAYOUT):
-                                incomplete_payouts.add(r["automatic_payout_id"])
-                                self.flag("Truncated Stripe payout row",
-                                          "This row was excluded. Obtain the complete payout export before matching it.", [ref])
+                                truncated_payout_rows.append((r, ref))
                                 continue
                             self.unique(payout_rows, r["balance_transaction_id"], r, ref)
                         else:
@@ -130,6 +128,15 @@ class Close:
                         self.unique(till_rows, (key, till_occurrences[key]) if ident else ident, r, ref)
                 except (KeyError, ValueError, ArithmeticError):
                     self.flag("Unreadable row", "This row was excluded. Check the date and amount fields.", [ref])
+        incomplete_payouts = set()
+        for r, ref in truncated_payout_rows:
+            payout = r["automatic_payout_id"]
+            complete = payout_rows.get(r["balance_transaction_id"])
+            if complete and payout and complete[0]["automatic_payout_id"] == payout:
+                continue
+            incomplete_payouts.add(payout)
+            self.flag("Truncated Stripe payout row",
+                      "This row was excluded. Obtain the complete payout export before matching it.", [ref])
         self.stripe(payout_rows, incomplete_payouts)
         self.market(till_rows)
         self.documents()
