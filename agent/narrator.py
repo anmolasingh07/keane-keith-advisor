@@ -9,6 +9,7 @@ import json
 import os
 import re
 import urllib.request
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,15 @@ def is_number(value):
 
 def fmt(fact):
     value, unit = fact["value"], fact.get("unit", "")
+    if "op" in fact and isinstance(value, (Decimal, int, float)) and not isinstance(value, bool):
+        if unit.startswith("GBP"):
+            suffix = unit[3:]
+            return f"{'-' if value < 0 else ''}£{abs(value):,.2f}{suffix}"
+        if unit == "%":
+            return f"{value:,.2f}%"
+        if unit == "fraction":
+            return f"{value * 100:,.2f}%"
+        return f"{value:,.2f} {unit}".strip()
     if not is_number(value):
         return str(value)
     if unit == "GBP":
@@ -67,17 +77,28 @@ def allowed_numbers(facts):
     allowed = set()
     for fact in facts.values():
         value = fact["value"]
-        if is_number(value):
+        if "op" not in fact and is_number(value):
             allowed |= {round(abs(float(value)), 2), round(abs(float(value)) * 100, 2)}
     return allowed
 
 
-def validate(text, facts):
-    """Return the list of numbers in text that are not a fact value. Empty list means it passes.
+def validate(text, facts, ledger=None):
+    """Return numbers not backed by a fact or a derived ledger value.
     Dates (ISO, '30 Nov 2026', 'Nov 2026') are not figures and are skipped."""
     allowed = allowed_numbers(facts)
+    derived = [f for f in facts.values() if "op" in f]
+    if ledger is not None:
+        derived.extend(ledger.get(row["id"]) for row in ledger.to_list())
+    derived_numbers = {_decimal_token(tok) for entry in derived
+                       if isinstance(entry["value"], Decimal) or is_number(entry["value"])
+                       for tok in NUMBER.findall(fmt(entry))}
     stripped = DATE.sub(" ", text)
-    return [tok for tok in NUMBER.findall(stripped) if _norm(tok) not in allowed]
+    return [tok for tok in NUMBER.findall(stripped)
+            if _decimal_token(tok) not in derived_numbers and _norm(tok) not in allowed]
+
+
+def _decimal_token(token):
+    return Decimal(token.replace("£", "").replace(",", "").rstrip("%"))
 
 
 def _month_name(period):
