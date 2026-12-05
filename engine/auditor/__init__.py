@@ -1,10 +1,11 @@
 import ast
+import calendar
 import hashlib
 import json
 import operator
 import re
-from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import date, datetime, timedelta
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -59,36 +60,157 @@ def _iso_date(value):
     try:
         return date.fromisoformat(value).isoformat()
     except ValueError:
-        return datetime.fromisoformat(value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else "")).date().isoformat()
+        stamp = value[:-1] + "+00:00" if value.endswith("Z") else value
+        return datetime.fromisoformat(stamp).date().isoformat()
 
 
-def _calculate(node, sources):
+def _date(value):
+    return date.fromisoformat(_iso_date(value))
+
+
+def _days(value):
+    number = _number(value)
+    if number != number.to_integral_value():
+        raise ValueError("expected a whole number of days")
+    return int(number)
+
+
+def _pennies(value, rounding=ROUND_HALF_UP):
+    return _number(value).quantize(PENNY, rounding=rounding)
+
+
+def _market_net(sources):
+    card = hot_card = cash = Decimal(0)
+    market_dates = set()
+    cash_dates = []
+    for source in sources:
+        fields = source.fields
+        if "net_sales" in fields:
+            market_dates.add(_date(_field(source, "date")))
+            gross = _number(_field(source, "net_sales"))
+            card += gross
+            if fields["category"] == "Hot Drinks":
+                hot_card += gross
+            elif fields["category"] != "Coffee Beans":
+                raise ValueError("unexpected TillPoint category")
+        elif fields.get("transaction_description", "").upper().startswith("CASH DEPOSIT BRANCH MARKET"):
+            cash += _number(_field(source, "bank_amount"))
+            cash_dates.append(_date(_field(source, "transaction_date")))
+        else:
+            cash += _number(_field(source, "C"))
+            cash_dates.append(_date(_field(source, "A")))
+    if len(market_dates) != 1 or len(cash_dates) > 1:
+        raise ValueError("market_net requires one day's TillPoint rows and at most one cash source")
+    hot_cash = _pennies(cash * hot_card / card) if card else Decimal(0)
+    return card + cash - _pennies((hot_card + hot_cash) / 6)
+
+
+def _cash_minimum(opening, first, last, flows):
+    start, end = _date(first), _date(last)
+    if start > end:
+        raise ValueError("cash forecast starts after its end")
+    deltas = {}
+    for when, amount in flows:
+        if start <= when <= end:
+            deltas[when] = deltas.get(when, Decimal(0)) + amount
+    balance = _number(opening)
+    low = None
+    for when in sorted({start, *deltas}):
+        balance += deltas.get(when, Decimal(0))
+        if low is None or balance < low[0]:
+            low = (balance, when.isoformat())
+    return low
+
+
+def _literal(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    raise ValueError("expected a quoted name or ISO date")
+
+
+def _source_index(node):
+    if isinstance(node, ast.Name) and (match := re.fullmatch(r"r([1-9]\d*)", node.id)):
+        return int(match[1]) - 1
+    raise ValueError("expected a source position, such as r1")
+
+
+def _calculate(node, sources, lookup):
+    def evaluate(expr):
+        return _calculate(expr, sources, lookup)
+
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-        if match := re.fullmatch(r"r([1-9]\d*)", node.value.id):
-            return _field(sources[int(match[1]) - 1], node.attr)
+        return _field(sources[_source_index(node.value)], node.attr)
     if isinstance(node, ast.BinOp) and type(node.op) in ARITHMETIC:
-        left = _number(_calculate(node.left, sources))
-        right = _number(_calculate(node.right, sources))
+        left = _number(evaluate(node.left))
+        right = _number(evaluate(node.right))
         return ARITHMETIC[type(node.op)](left, right)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        return -_number(_calculate(node.operand, sources))
+        return -_number(evaluate(node.operand))
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
         operation = node.func.id
+        if operation == "zero" and not node.args:
+            return Decimal(0)
         if operation == "count" and not node.args:
             return Decimal(len(sources))
+        if operation == "market_net" and node.args:
+            indexes = [_source_index(arg) for arg in node.args]
+            if len(set(indexes)) != len(indexes):
+                raise ValueError("market_net cannot count a source twice")
+            return _market_net([sources[index] for index in indexes])
+        if operation in {"cash_min", "cash_min_date", "cash_delta"} and len(node.args) >= 3:
+            opening, start, end, *flows = [evaluate(arg) for arg in node.args]
+            if operation == "cash_delta":
+                start, end = _date(start), _date(end)
+                return sum((amount for when, amount in flows if start <= when <= end), _number(opening))
+            return _cash_minimum(opening, start, end, flows)[operation == "cash_min_date"]
+        if operation in {"cash_in", "cash_out"} and len(node.args) >= 2:
+            start, end, *flows = [evaluate(arg) for arg in node.args]
+            start, end = _date(start), _date(end)
+            sign = 1 if operation == "cash_in" else -1
+            return sum((sign * amount for when, amount in flows
+                        if start <= when <= end and sign * amount > 0), Decimal(0))
+        if operation in {"min", "max"} and node.args:
+            values = [_number(evaluate(arg)) for arg in node.args]
+            return min(values) if operation == "min" else max(values)
+        if len(node.args) == 2:
+            first, second = node.args
+            if operation == "days_between":
+                return (_date(evaluate(first)) - _date(evaluate(second))).days
+            if operation == "add_days":
+                return (_date(evaluate(first)) + timedelta(days=_days(evaluate(second)))).isoformat()
+            if operation == "flow":
+                return _date(evaluate(first)), _number(evaluate(second))
+            if operation == "next_annual":
+                month_day = datetime.strptime(f"{evaluate(first)} 2000", "%d %B %Y")
+                anchor = _date(evaluate(second))
+                year = anchor.year + ((month_day.month, month_day.day) < (anchor.month, anchor.day))
+                return date(year, month_day.month, month_day.day).isoformat()
         if len(node.args) == 1:
             arg = node.args[0]
+            if operation == "fact":
+                return lookup(_literal(arg))
+            if operation == "date":
+                return date.fromisoformat(_literal(arg)).isoformat()
             if operation == "sum" and isinstance(arg, ast.Name):
                 return sum((_number(_field(source, arg.id)) for source in sources), Decimal(0))
             if operation == "iso_date":
-                return _iso_date(_calculate(arg, sources))
-            if operation in {"abs", "pennies"}:
-                value = _number(_calculate(arg, sources))
-                return abs(value) if operation == "abs" else value.quantize(PENNY, rounding=ROUND_HALF_UP)
+                return _iso_date(evaluate(arg))
+            if operation == "month_weekday_count":
+                when = _date(evaluate(arg))
+                return sum(bool(week[when.weekday()]) for week in
+                           calendar.Calendar().monthdayscalendar(when.year, when.month))
+            if operation in {"abs", "pennies", "ceil_penny", "remaining", "positive"}:
+                value = _number(evaluate(arg))
+                return {
+                    "abs": abs, "pennies": _pennies,
+                    "ceil_penny": lambda n: _pennies(n, ROUND_CEILING),
+                    "remaining": lambda n: Decimal(1) - n,
+                    "positive": lambda n: max(Decimal(0), n),
+                }[operation](value)
     raise ValueError("unsupported calculation; use cited fields and documented operations")
 
 
-def _recompute(fact, sources):
+def _recompute(fact, sources, lookup):
     method = fact["method"]
     if method == "bank.month_end_balance":
         if len(sources) != 1:
@@ -99,9 +221,17 @@ def _recompute(fact, sources):
                 or _iso_date(_field(source, "transaction_date"))[:7] != fact["period"]):
             raise ValueError("cited row is not the final bank row for this month")
         return _number(_field(source, "balance"))
-    if isinstance(method, str) and method.startswith("calc:"):
-        tree = ast.parse(method.removeprefix("calc:").strip(), mode="eval")
-        return _calculate(tree.body, sources)
+    if isinstance(method, str):
+        if match := re.fullmatch(r"days:\s*(\d{4}-\d\d-\d\d)\s*-\s*(r[1-9]\d*\.date)(?:\s*#.*)?", method):
+            if fact["unit"] != "days":
+                raise ValueError("days method requires unit 'days'")
+            value = _calculate(ast.parse(match[2], mode="eval").body, sources, lookup)
+            return (date.fromisoformat(match[1]) - _date(value)).days
+        if match := re.fullmatch(r"assumption:\s*(r[1-9]\d*\.[A-Za-z_][A-Za-z_0-9]*)(?:\s*#.*)?", method):
+            return _calculate(ast.parse(match[1], mode="eval").body, sources, lookup)
+        if method.startswith("calc:"):
+            tree = ast.parse(method.removeprefix("calc:").strip(), mode="eval")
+            return _calculate(tree.body, sources, lookup)
     raise ValueError(f"unsupported method {method!r}")
 
 
@@ -160,12 +290,17 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
             close_errors.append(f"{period}: {error}")
     ingest_records = _read_ingest(records)
     flags = []
+    index_by_id = {}
+    for index, fact in enumerate(facts):
+        if isinstance(fact, dict) and isinstance(fact.get("id"), str):
+            index_by_id.setdefault(fact["id"], []).append(index)
+    prepared = {}
     for index, fact in enumerate(facts, 1):
         fact_id = str(fact.get("id", f"row {index}")) if isinstance(fact, dict) else f"row {index}"
         refs = fact.get("sources") if isinstance(fact, dict) else None
         if not isinstance(refs, list) or not refs or not all(isinstance(ref, str) and ref for ref in refs):
             evidence = [ref for ref in refs if isinstance(ref, str) and ref] if isinstance(refs, list) else []
-            flags.append(_flag(fact_id, evidence, ["fact has missing or invalid source refs"]))
+            prepared[index - 1] = (fact_id, evidence, [], ["fact has missing or invalid source refs"])
             continue
         reasons = []
         sources = []
@@ -174,17 +309,53 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
                 sources.append(raw.read(*_location(ref, close_records, ingest_records, close_errors)))
             except READ_ERRORS as error:
                 reasons.append(f"source {ref!r}: {error}")
+        prepared[index - 1] = (fact_id, refs, sources, reasons)
+
+    verified = {}
+    active = set()
+
+    def verify(index):
+        if index in verified:
+            return verified[index]
+        if index in active:
+            raise ValueError("cyclic fact dependency")
+        if index not in prepared or prepared[index][3]:
+            raise ValueError("fact does not have valid, readable sources")
+        fact = facts[index]
+        _, refs, sources, _ = prepared[index]
+
+        def lookup(key):
+            matches = index_by_id.get(key, [])
+            if len(matches) != 1:
+                raise ValueError(f"missing or ambiguous fact dependency {key!r}")
+            target = matches[0]
+            if target not in prepared or not set(prepared[target][1]).issubset(refs):
+                raise ValueError(f"fact dependency {key!r} needs its sources cited here, too")
+            return verify(target)
+
+        active.add(index)
+        try:
+            expected = _recompute(fact, sources, lookup)
+            actual = fact["value"]
+            if isinstance(actual, str):
+                matches = isinstance(expected, str) and expected == actual
+                result = expected
+            else:
+                assumption = fact["method"].startswith("assumption:")
+                tolerance = PENNY if fact["unit"] == "GBP" and not assumption else Decimal(0)
+                result = _number(expected)
+                matches = abs(result - _number(actual)) <= tolerance
+            if not matches:
+                raise ValueError(f"reported {actual!r}, recomputed {expected!r}")
+            verified[index] = result
+            return result
+        finally:
+            active.remove(index)
+
+    for index, (fact_id, refs, _, reasons) in prepared.items():
         if not reasons:
             try:
-                expected = _recompute(fact, sources)
-                actual = fact["value"]
-                if isinstance(actual, str):
-                    matches = isinstance(expected, str) and expected == actual
-                else:
-                    tolerance = PENNY if fact["unit"] == "GBP" else Decimal(0)
-                    matches = abs(_number(expected) - _number(actual)) <= tolerance
-                if not matches:
-                    reasons.append(f"reported {actual!r}, recomputed {expected!r}")
+                verify(index)
             except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, SyntaxError, RecursionError) as error:
                 reasons.append(f"cannot recompute: {error}")
         if reasons:

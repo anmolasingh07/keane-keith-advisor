@@ -5,6 +5,7 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from engine.base import Fact, Flag, load_close, write_outputs
 
@@ -60,6 +61,79 @@ class AuditorTests(unittest.TestCase):
         fact = Fact(id="test.export", label="Export in GBP", period="2026-11", unit="GBP",
                     value=invoice["amount"], sources=refs, method="calc: pennies(r1.net / r2.usd_per_gbp)")
         self.assertEqual(audit_facts([fact]), [])
+
+    def test_cafe_invoice_age_is_exact(self):
+        ref = next(ref for ref, (name, locator, _) in self.close.records.items()
+                   if name.endswith("/sales-invoices/LCR-1273.pdf") and locator == "page 1")
+        fact = Fact(id="test.age", label="Days from invoice", period="2026-11-30", value=4,
+                    unit="days", sources=[ref], method="days: 2026-11-30 - r1.date")
+        self.assertEqual(audit_facts([fact]), [])
+        flags = audit_facts([dict(fact, value=5)])
+        self.assertIn("reported 5, recomputed 4", flags[0]["detail"])
+
+    def test_market_net_recomputes_cash_apportionment_and_one_sixth_vat(self):
+        facts = []
+        for index, entry in enumerate(self.close.entries[6]):
+            if entry["label"].startswith("Saturday market ·"):
+                args = ", ".join(f"r{i}" for i in range(1, len(entry["refs"]) + 1))
+                facts.append(Fact(id=f"test.market.{index}", label=entry["label"], period="2026-09/2026-11",
+                                  value=entry["amount"], unit="GBP", sources=entry["refs"],
+                                  method=f"calc: market_net({args})"))
+        self.assertTrue(facts)
+        self.assertEqual(audit_facts(facts), [])
+
+    def test_scenario_reads_email_invoice_fields_and_uses_verified_dependencies(self):
+        def ref_for(suffix):
+            return next(ref for ref, (name, _, _) in self.close.records.items() if name.endswith(suffix))
+
+        offer_ref = ref_for("_fwd_steamline_supply.eml")
+        terms = Fact(id="test.terms", label="Buyer payment terms", period="2026-12",
+                     value=60, unit="days", sources=[offer_ref], method="calc: r1.offer_terms")
+        volume = dict(terms, id="test.volume", value=1400, unit="kg/month", method="calc: r1.offer_kg")
+        receipt = dict(terms, id="test.receipt", value="2027-03-12", unit="date",
+                       method='calc: add_days(next_annual(r1.offer_launch, date("2026-12-01")), fact("test.terms"))')
+        green_ref = ref_for("meridian_green_coffee_MGC-2026-1116.pdf")
+        green = dict(terms, id="test.green", value=Decimal("10"), unit="USD/kg",
+                     sources=[green_ref], method="calc: r1.green_price")
+        green_terms = dict(green, id="test.green-terms", value=30, unit="days",
+                           method="calc: days_between(r1.due_date, r1.date)")
+        bag = dict(green, id="test.bag", value=Decimal(".214"), unit="GBP/bag",
+                   sources=[ref_for("pressmark_packaging_PM-2026-1018.pdf")],
+                   method="calc: r1.bag_price / r1.bag_size")
+        self.assertEqual(audit_facts([receipt, terms, volume, green, green_terms, bag]), [])
+        self.assertEqual(len(audit_facts([receipt, dict(terms, value=61)])), 2)
+
+    def test_scenario_cash_minimum_first_date_gap_and_break_even(self):
+        opening = self.balances[-1]
+        flow = 'flow(date("2026-12-02"), -fact("test.bank.2026-11"))'
+        expression = 'fact("test.bank.2026-11"), date("2026-12-01"), date("2026-12-03"), ' + flow
+        low = dict(opening, id="test.low", method=f"calc: cash_min({expression})", value=0)
+        low_date = dict(low, id="test.low-date", method=f"calc: cash_min_date({expression})",
+                        value="2026-12-02", unit="date")
+        gap = dict(low, id="test.gap", method='calc: positive(-fact("test.low"))')
+        break_even = dict(low, id="test.break-even", method='calc: ceil_penny(fact("test.low") / count())',
+                          unit="GBP/kg")
+        self.assertEqual(audit_facts([low_date, gap, break_even, low, opening]), [])
+
+    def test_readable_ingest_sources_survive_close_failure_and_check_assumptions_exactly(self):
+        with TemporaryDirectory() as directory:
+            data = Path(directory)
+            (data / "inputs.json").write_text('{"price_per_kg": 19.50}', encoding="utf-8")
+            (data / "activity.csv").write_text("Created\n2026-11-30T23:09:31Z\n", encoding="utf-8")
+            records = data / "records.jsonl"
+            records.write_text('{"id":"inputs","source":{"file":"inputs.json"}}\n'
+                               '{"id":"activity","source":{"file":"activity.csv","row":2}}\n', encoding="utf-8")
+            assumption = Fact(id="test.input", label="Declared quote", period="2026-12", value=Decimal("19.50"),
+                              unit="GBP", sources=["inputs"], method="assumption: r1.price_per_kg")
+            stamp = dict(assumption, id="test.timestamp", value="2026-11-30", unit="date", sources=["activity"],
+                         method="calc: iso_date(r1.created)")
+            with patch("engine.auditor.load_close", side_effect=FileNotFoundError("pack folder missing")):
+                flags = audit_facts([self.balances[0], assumption, stamp, dict(assumption, value=Decimal("19.51"))],
+                                    data=data, records=records)
+            self.assertEqual(len(flags), 2)
+            self.assertIn("Close source index unavailable", flags[0]["detail"])
+            self.assertIn("pack folder missing", flags[0]["detail"])
+            self.assertIn("19.51", flags[1]["detail"])
 
     def test_reopens_real_workbook_and_ingest_record_sources(self):
         market, ref = next((row, ref) for row, ref in self.close.workbook["Market"]
