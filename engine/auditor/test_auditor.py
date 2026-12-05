@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -10,7 +11,8 @@ from unittest.mock import patch
 
 from engine.base import Fact, Flag, load_close, write_outputs
 
-from . import AUDIT_PREFIX, audit_facts
+from . import AUDIT_PREFIX, _market, audit_facts
+from .sources import RawSources
 
 
 class AuditorTests(unittest.TestCase):
@@ -93,6 +95,16 @@ class AuditorTests(unittest.TestCase):
         fact = Fact(id="test.wrong-cash", label=entry["label"], period="2026-09", value=entry["amount"],
                     unit="GBP", sources=refs, method=f"calc: market_net({args})")
         self.assertIn("cash deposit date does not match", audit_facts([fact])[0]["detail"])
+
+    def test_market_accepts_tillpoint_without_location(self):
+        entry = next(entry for entry in self.close.entries[6]
+                     if entry["label"] == "Saturday market · 2026-09-05")
+        raw = RawSources(self.close.data)
+        *till, cash = [raw.read(*self.close.records[ref][:2]) for ref in entry["refs"]]
+        without_location = [replace(row, fields={key: value for key, value in row.fields.items()
+                                                if key != "location"}) for row in till]
+        self.assertEqual(_market([*without_location, cash], "market_net"), entry["amount"])
+        self.assertEqual(_market([till[0], *without_location[1:], cash], "market_net"), entry["amount"])
 
     def test_scenario_reads_email_invoice_fields_and_uses_verified_dependencies(self):
         def ref_for(suffix):

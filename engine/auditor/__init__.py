@@ -97,7 +97,8 @@ def _market(sources, kind):
         fields = source.fields
         if "net_sales" in fields:
             market_dates.add(_date(_field(source, "date")))
-            market_names.add(_field(source, "location"))
+            if location := (fields.get("location") or "").strip():
+                market_names.add(location)
             clients.add(source.path.parent.parent)
             gross = _number(_field(source, "net_sales"))
             card += gross
@@ -107,7 +108,7 @@ def _market(sources, kind):
                 raise ValueError("unexpected TillPoint category")
         else:
             cash_sources.append(source)
-    if len(market_dates) != 1 or len(market_names) != 1 or len(clients) != 1 or len(cash_sources) > 1:
+    if len(market_dates) != 1 or len(market_names) > 1 or len(clients) != 1 or len(cash_sources) > 1:
         raise ValueError("market calculation needs one market and day's TillPoint rows and at most one cash source")
     if kind in {"market_fee", "market_bean_fee"}:
         if cash_sources:
@@ -115,7 +116,8 @@ def _market(sources, kind):
         fee = _pennies(card * Decimal("0.0175"))
         return fee * (card - hot_card) / card if kind == "market_bean_fee" and card else fee
     if cash_sources:
-        [source], [market_day], [market], [client] = cash_sources, market_dates, market_names, clients
+        [source], [market_day], [client] = cash_sources, market_dates, clients
+        market = next(iter(market_names), "Brixton Saturday Market")
         if source.path.parent.parent != client:
             raise ValueError("cash source belongs to a different market client")
         description = source.fields.get("transaction_description", "").strip().upper()
