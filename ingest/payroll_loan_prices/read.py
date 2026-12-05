@@ -223,7 +223,7 @@ def _other_document(pack: Path, path: Path) -> dict:
     else:
         date_match = re.search(r"Date\s+(\d{2}/\d{2}/\d{4})", text)
         number_match = None
-        recipient_match = re.search(r"Account:\s*(.+?)\s+Contact:", text)
+        recipient_match = re.search(r"Account:\s*(.+?)(?:\s+[A-Z0-9&]{2,}\b.*?)?\s+Contact:", text)
         prices = _money_values(text)
         total_match = None
         doc_type = "contract"
