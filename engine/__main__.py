@@ -11,7 +11,7 @@ PRODUCERS = (
     ("pnl", "build", "pair"),
     ("unit_economics", "build", "pair"),
     ("scenario", "run", "pair"),
-    ("advice_flags", "build_flags", "flags"),
+    ("advice_flags", "build", "pair"),
 )
 
 

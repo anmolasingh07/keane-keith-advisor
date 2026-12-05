@@ -1,7 +1,10 @@
+import json
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from engine import __main__ as runner
 from engine.advice_flags import build, build_flags
 from engine.base import load_close
 
@@ -73,6 +76,17 @@ class AdviceFlagTests(unittest.TestCase):
             refs.extend(row["refs"] if row["label"].startswith("Saturday market · ") else row["refs"][:1])
         self.assertCountEqual(box_five["sources"], set(refs))
         self.assertEqual(self.close.return_boxes[4], Decimal("1324.62"))
+
+    def test_engine_writes_bluebell_facts_and_flag(self):
+        with TemporaryDirectory() as out:
+            runner.main(out=out)
+            facts = json.loads((Path(out) / "facts.json").read_text(), parse_float=Decimal)
+            flags = json.loads((Path(out) / "flags.json").read_text())
+        self.assertEqual({f["id"]: f["value"] for f in facts if f["id"].startswith("advice_flags.")}, {
+            "advice_flags.box4_excluding_bci_5512": Decimal("3153.20"),
+            "advice_flags.box5_excluding_bci_5512": Decimal("604.62"),
+        })
+        self.assertIn(self.flags["bluebell-bci-5512-vat"], flags)
 
     def test_missing_invoice_cites_sequence_neighbours(self):
         flag = self.flags["missing-lcr-1247"]
