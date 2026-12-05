@@ -89,6 +89,7 @@ header{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0
 .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;margin-right:22px;color:var(--ink);text-decoration:none}
 .logo i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#8a4b22,#c9884a);display:inline-block}
 .nav a.t{color:var(--muted);text-decoration:none;padding:8px 12px;border-radius:8px;font-weight:500;font-size:14px;display:flex;gap:6px;align-items:center}
+details.more{margin-top:18px}details.more summary{cursor:pointer;font-weight:600;color:var(--muted);padding:10px 0}
 .nav a.t:hover{background:#f3efe9;color:var(--ink)} .nav a.t.on{background:#f3ebe2;color:var(--brand)}
 .nav .who{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#a8a29e;margin:0 2px 0 12px}
 .badge{background:var(--bad);color:#fff;border-radius:10px;font-size:11px;padding:1px 7px;font-weight:600}
@@ -152,8 +153,8 @@ input[type=range]{width:100%;accent-color:var(--brand)}
 .empty{text-align:center;padding:30px;color:var(--muted)}
 @media(max-width:800px){.grid,.grid.g3,.grid.g2,.slider{grid-template-columns:1fr 1fr}.nav .who{display:none}}
 """
-NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona"),
-       ("/changes", "What changed", "fiona"), ("/facts", "All facts", "fiona")]
+NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona")]
+# /changes and /facts stay reachable by URL (audit trail) but are kept out of the menu.
 
 
 def page(path, title, body):
@@ -378,6 +379,20 @@ def render_answer(r):
             f'<p>{question}</p></div><p class="{check}">{esc(label)}</p>{"".join(panels)}</div>')
 
 
+def steamline_card(fs):
+    ids = ["scenario.assumption.volume", "scenario.assumption.customer_terms", "scenario.assumption.price",
+           "scenario.steamline.extra_working_capital", "scenario.steamline.lowest_date", "scenario.break_even_price"]
+    if not all(i in fs for i in ids):
+        return ""
+    v = {i: narrator.fmt(fs[i]) for i in ids}
+    text = (f"Steamline wants {v[ids[0]]} on {v[ids[1]]} terms. At {v[ids[2]]} you would need "
+            f"{v[ids[3]]} of extra cash by {v[ids[4]]}. It covers its direct costs above {v[ids[5]]}.")
+    return ('<div class="card story"><div class=eyebrow>Decision this week</div>'
+            '<h2 style="margin:6px 0 12px">Should you take the Steamline order?</h2>'
+            f'<p>{linkify(esc(text), ids, fs)}</p>'
+            '<p style="margin:14px 0 0"><a class=btn href="/steamline">Try other terms</a></p></div>')
+
+
 def briefing_page(query):
     fs = facts()
     paras = narrator.briefing(fs)
@@ -392,6 +407,7 @@ def briefing_page(query):
             kpi(fs, "cash_bridge.payments.green-coffee", "Paid for green coffee", "Biggest outflow, paid before cafés pay you"),
             '</div>']
     body.append(waterfall_html(fs))
+    body.append(steamline_card(fs))
     body.append('<div class="card story"><div class=eyebrow>The story</div><h2 style="margin:6px 0 12px">What happened this quarter</h2>')
     for p in paras:
         body.append(f'<p>{linkify(esc(p["text"]), p["facts"], fs)}</p>')
@@ -466,14 +482,21 @@ def fiona_page(query):
     tabs = "".join(f'<a class="{"on" if show == k else ""}" href="/fiona?show={k}#q">{label} · {counts.get(k, len(rows))}</a>'
                    for k, label in (("pending", "To review"), ("accepted", "Approved"), ("rejected", "Rejected"), ("all", "All")))
     body = ['<div class=eyebrow>Fiona · accountant review</div><h1>Approval queue</h1>',
-            '<p class=sub>Nothing reaches Maya until you approve it. The riskiest items are at the top.</p>',
+            '<p class=sub><b>Approve</b> = checked, safe to use in Maya\'s advice. <b>Reject</b> = keep it out. '
+            'Maya only sees what you approve. The riskiest items are at the top.</p>',
             ask_box("/fiona", query, "accountant", ACCOUNTANT_QUESTIONS), f'<div class=tabs>{tabs}</div>']
     shown = [f for f in rows if show == "all" or status(f["key"]) == show]
     if not shown:
         body.append('<div class="card empty">Nothing here.</div>')
+    is_top = lambda f: f["key"] == BLUEBELL_CORRECTION_FLAG or any(re.search(p, f"{f['key']} {f['title']}".lower()) for p in FIRST)
+    shown = sorted(shown, key=lambda f: f["key"] != BLUEBELL_CORRECTION_FLAG)
+    shown = [f for f in shown if is_top(f)] + [f for f in shown if not is_top(f)]
+    n_top = sum(is_top(f) for f in shown)
     for i, f in enumerate(shown):
+        if i == n_top and 0 < n_top < len(shown):
+            body.append(f'<details class=more><summary>More to review · {len(shown) - n_top}</summary>')
         s_ = status(f["key"])
-        top = any(re.search(p, f"{f['key']} {f['title']}".lower()) for p in FIRST)
+        top = is_top(f)
 
         def btn(d, label, cls=""):
             return (f'<form method=post action="/decide" style="display:inline">'
@@ -485,6 +508,8 @@ def fiona_page(query):
                     f'<h3>{esc(f["title"])} <span class="pill {esc(f["priority"])}">{"On hold" if f["priority"] == "Hold" else "Review"}</span>'
                     f'<span class="pill {s_}">{label}</span>{"<span class=pill>Priority</span>" if top else ""}</h3>'
                     f'<p>{esc(f["detail"])}</p>{sources_links(f["sources"])}<div>{actions}</div></div>')
+    if 0 < n_top < len(shown):
+        body.append('</details>')
     return page("/fiona", "Approvals", "".join(body))
 
 
