@@ -16,7 +16,9 @@ Screens:
 - **Source drawer** (`/fact?id=…`, `/source?ref=…`): the rows behind a number and the original file.
 - **Fiona's approvals** (`/fiona`): every engine flag, VAT estimate and Bluebell bank-change first; decisions saved
   in `out/decisions.json`.
-- **Steamline what-if** (`/steamline`): change volume, payment days and price; reruns `engine.scenario`.
+- **Simulation & forecasting** (`/simulate`, `/steamline` redirects): change volume, payment days and price; reruns
+  `engine.scenario` and projects sales, margin and the bank for each volume. The advisor chat answers decision
+  questions in the on-screen scenario through `agent.ask`.
 - **What changed** (`/changes`): diff of facts and flags after the last this-week rerun.
 
 Demo of a file arriving: move `data/this-week/larkhall/transcripts/00000008-AUDIO-2026-12-02-07-41-00.txt`

@@ -1,4 +1,4 @@
-"""Larkhall Advisor app: Maya's briefing, source drawer, Fiona's approvals, Steamline what-if, what changed.
+"""Larkhall Advisor app: Maya's briefing, source drawer, Fiona's approvals, Simulation & forecasting with an advisor chat, what changed.
 
     python -m engine     # writes out/facts.json and out/flags.json
     python -m app        # http://127.0.0.1:8001
@@ -105,6 +105,7 @@ header{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0
 .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;margin-right:22px;color:var(--ink);text-decoration:none}
 .logo i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#8a4b22,#c9884a);display:inline-block}
 .nav a.t{color:var(--muted);text-decoration:none;padding:8px 12px;border-radius:8px;font-weight:500;font-size:14px;display:flex;gap:6px;align-items:center}
+details.more{margin-top:18px}details.more summary{cursor:pointer;font-weight:600;color:var(--muted);padding:10px 0}
 .nav a.t:hover{background:#f3efe9;color:var(--ink)} .nav a.t.on{background:#f3ebe2;color:var(--brand)}
 .nav .who{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#a8a29e;margin:0 2px 0 12px}
 .badge{background:var(--bad);color:#fff;border-radius:10px;font-size:11px;padding:1px 7px;font-weight:600}
@@ -179,11 +180,33 @@ input[type=range]{width:100%;accent-color:var(--brand)}
 .back{font-size:14px;color:var(--muted);text-decoration:none} .back:hover{color:var(--brand)}
 .empty{text-align:center;padding:30px;color:var(--muted)}
 @media(max-width:800px){.grid,.grid.g3,.grid.g2,.slider{grid-template-columns:1fr 1fr}.nav .who{display:none}}
+
+/* Warm portfolio theme, toned down: neutral surfaces, one warm accent */
+:root{--bg:#fcfbf8;--ink:#151412;--muted:#6b6862;--line:#ebe8e0;--brand:#151412;--brand2:#e2552d}
+body{background:var(--bg);color:var(--ink)}
+header{background:var(--bg);border-bottom:1px solid var(--line)}
+.logo i{background:#151412;border-radius:50%;width:12px;height:12px}
+.nav a.t.on{background:transparent;color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink);border-radius:0}
+h1{font-size:46px;line-height:1.02;letter-spacing:-.045em;font-weight:650;margin:10px 0 14px}
+h2{letter-spacing:-.03em}
+.eyebrow{text-transform:none;letter-spacing:0;font-weight:500;font-size:13px;display:flex;gap:8px;align-items:center}
+.eyebrow:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--brand2);display:inline-block}
+.card,.kpi,.pcard,.acct{border-radius:20px;border-color:var(--line);box-shadow:none;background:#fff}
+.kpi{padding:22px 24px} .kpi .v{font-size:30px;letter-spacing:-.04em;color:var(--ink);white-space:nowrap}
+.kpi.good .v,.kpi.bad .v{color:var(--ink)} .kpi.good{background:#f6f8f3} .kpi.bad{background:#fbf5f2}
+.pcard{background:#faf8f4;padding:20px 22px} .pcard .pi{font-size:18px;opacity:.8} .pcard h3{font-size:17px;letter-spacing:-.01em}
+.action{background:transparent;border:1px solid var(--ink);border-radius:999px;color:var(--ink);padding:12px 22px}
+a.n{background:transparent;color:var(--ink);border-bottom:1.5px solid var(--brand2);border-radius:0;padding:0 1px}
+a.n:hover{background:#fbeee8}
+button,.btn{background:var(--ink);border-radius:999px} button.approve{background:#2f6b45}
+.chips a{border-radius:999px} .answer{background:#faf8f4;border-color:var(--line)}
+input[type=text]{border-radius:999px;padding:12px 20px}
+.wf .bar{border-radius:999px}
 """
 CSS += charts.CSS
 
-NAV = [("/", "Briefing", "maya"), ("/dashboard", "Dashboard", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona"),
-       ("/changes", "What changed", "fiona"), ("/facts", "All facts", "fiona")]
+NAV = [("/", "Overview", "maya"), ("/dashboard", "Dashboard", "maya"), ("/simulate", "Simulation & forecasting", "maya"), ("/fiona", "Approvals", "fiona")]
+# /changes and /facts stay reachable by URL (audit trail) but are kept out of the menu.
 
 
 def page(path, title, body):
@@ -285,13 +308,13 @@ def waterfall_html(fs):
             '<p class=muted style="margin:12px 0 0">Each step adds up the engine\'s monthly bridge facts. Click any figure for the bank rows behind it.</p></div>')
 
 
-def kpi(fs, fid, label, sub="", tone=""):
+def kpi(fs, fid, label, sub="", tone="", spark=""):
     f = fs.get(fid)
     if not f:
         return ""
     sign = "−" if narrator.is_number(f["value"]) and f["value"] < 0 else ""
     return (f'<a class="kpi {tone}" href="/fact?id={quote(fid)}"><div class=l>{esc(label)}</div>'
-            f'<div class=v>{sign}{esc(narrator.fmt(f))}</div><div class=s>{sub}</div></a>')
+            f'<div class=v>{sign}{esc(narrator.fmt(f))}</div><div class=s>{sub}</div>{spark}</a>')
 
 
 QUESTIONS = ["What's my biggest driver of revenue?", "Why did my bank fall while sales grew?",
@@ -416,11 +439,25 @@ def render_answer(r):
             f'<p>{question}</p></div><p class="{check}">{esc(label)}</p>{"".join(panels)}</div>')
 
 
+def steamline_card(fs):
+    ids = ["scenario.assumption.volume", "scenario.assumption.customer_terms", "scenario.assumption.price",
+           "scenario.steamline.extra_working_capital", "scenario.steamline.lowest_date", "scenario.break_even_price"]
+    if not all(i in fs for i in ids):
+        return ""
+    v = {i: narrator.fmt(fs[i]) for i in ids}
+    text = (f"Steamline wants {v[ids[0]]} on {v[ids[1]]} terms. At {v[ids[2]]} you would need "
+            f"{v[ids[3]]} of extra cash by {v[ids[4]]}. It covers its direct costs above {v[ids[5]]}.")
+    return ('<div class="card story"><div class=eyebrow>Decision this week</div>'
+            '<h2 style="margin:6px 0 12px">Should you take the Steamline order?</h2>'
+            f'<p>{linkify(esc(text), ids, fs)}</p>'
+            '<p style="margin:14px 0 0"><a class=btn href="/simulate">Simulate other orders</a></p></div>')
+
+
 def briefing_page(query):
     fs = facts()
     paras = narrator.briefing(fs)
     pending = sum(status(f["key"]) == "pending" for f in flags())
-    body = ['<div class=eyebrow>Monday briefing · Larkhall Coffee · Sep–Nov 2026</div>',
+    body = ['<div class=eyebrow>Monday overview · Larkhall Coffee · Sep–Nov 2026</div>',
             '<h1>Good morning, Maya. Sales are up, but cash is down.</h1>',
             '<p class=sub>Here is why, in plain English. Every figure is clickable and opens the rows it came from.</p>',
             '<div class=grid>',
@@ -441,6 +478,7 @@ def briefing_page(query):
                     f'<h2 style="margin:6px 0 16px">{linkify(esc(story["headline"]["text"]), story["headline"]["facts"], fs)}</h2>'
                     f'<div class=pcards>{cards}</div>{action}</div>')
     body.append(waterfall_html(fs))
+    body.append(steamline_card(fs))
     body.append(ask_box("/", query, "owner", QUESTIONS))
     ok = [f for f in flags() if status(f["key"]) == "accepted"]
     body.append(f'<h2>Checked by Fiona, your accountant</h2>')
@@ -450,7 +488,7 @@ def briefing_page(query):
     else:
         body.append(f'<div class="card empty">Fiona is reviewing {pending} items before they reach you. '
                     'Anything she approves will appear here.</div>')
-    return page("/", "Briefing", "".join(body))
+    return page("/", "Overview", "".join(body))
 
 
 def sources_links(refs, limit=8):
@@ -513,14 +551,21 @@ def fiona_page(query):
     tabs = "".join(f'<a class="{"on" if show == k else ""}" href="/fiona?show={k}#q">{label} · {counts.get(k, len(rows))}</a>'
                    for k, label in (("pending", "To review"), ("accepted", "Approved"), ("rejected", "Rejected"), ("all", "All")))
     body = ['<div class=eyebrow>Fiona · accountant review</div><h1>Approval queue</h1>',
-            '<p class=sub>Nothing reaches Maya until you approve it. The riskiest items are at the top.</p>',
+            '<p class=sub><b>Approve</b> = checked, safe to use in Maya\'s advice. <b>Reject</b> = keep it out. '
+            'Maya only sees what you approve. The riskiest items are at the top.</p>',
             ask_box("/fiona", query, "accountant", ACCOUNTANT_QUESTIONS), f'<div class=tabs>{tabs}</div>']
     shown = [f for f in rows if show == "all" or status(f["key"]) == show]
     if not shown:
         body.append('<div class="card empty">Nothing here.</div>')
+    is_top = lambda f: f["key"] == BLUEBELL_CORRECTION_FLAG or any(re.search(p, f"{f['key']} {f['title']}".lower()) for p in FIRST)
+    shown = sorted(shown, key=lambda f: f["key"] != BLUEBELL_CORRECTION_FLAG)
+    shown = [f for f in shown if is_top(f)] + [f for f in shown if not is_top(f)]
+    n_top = sum(is_top(f) for f in shown)
     for i, f in enumerate(shown):
+        if i == n_top and 0 < n_top < len(shown):
+            body.append(f'<details class=more><summary>More to review · {len(shown) - n_top}</summary>')
         s_ = status(f["key"])
-        top = any(re.search(p, f"{f['key']} {f['title']}".lower()) for p in FIRST)
+        top = is_top(f)
 
         def btn(d, label, cls=""):
             return (f'<form method=post action="/decide" style="display:inline">'
@@ -532,6 +577,8 @@ def fiona_page(query):
                     f'<h3>{esc(f["title"])} <span class="pill {esc(f["priority"])}">{"On hold" if f["priority"] == "Hold" else "Review"}</span>'
                     f'<span class="pill {s_}">{label}</span>{"<span class=pill>Priority</span>" if top else ""}</h3>'
                     f'<p>{esc(f["detail"])}</p>{sources_links(f["sources"])}<div>{actions}</div></div>')
+    if 0 < n_top < len(shown):
+        body.append('</details>')
     return page("/fiona", "Approvals", "".join(body))
 
 
@@ -567,7 +614,7 @@ def terms_sensitivity(kg, price, days, error):
             rows.append(_TERMS_CACHE[key])
     except Exception:  # the sensitivity panel is extra; the main answer stands without it
         return ""
-    return charts.terms_sensitivity(rows, float(days))
+    return charts.terms_sensitivity(rows, float(days), "the customer")
 
 
 def dashboard_page(query):
@@ -580,15 +627,272 @@ def dashboard_page(query):
     return page("/dashboard", "Dashboard", dashboard.dashboard(fs, records, rates) + charts.SCRIPT)
 
 
-def steamline_page(query):
+_VOLUME_CACHE = {}
+
+
+def _gbp0(x):
+    return f"{'−' if x < 0 else ''}£{abs(x):,.0f}"
+ORDER = "the new order"
+
+
+def _rerun(kg, price, days):
+    """One engine.scenario rerun; values as floats keyed by fact id."""
+    key = (float(kg), float(price), float(days))
+    if key not in _VOLUME_CACHE:
+        from engine.scenario import Drivers, build_facts
+        got = {f["id"]: f for f in build_facts(close(), Drivers(price_per_kg=Decimal(str(price)), kg_per_month=Decimal(str(kg)),
+                                                                 payment_days=int(float(days))))}
+        val = lambda k: float(got[k]["value"]) if k in got else 0.0  # noqa: E731
+        _VOLUME_CACHE[key] = {"need": val("scenario.steamline.extra_working_capital") + val("scenario.steamline.total_funding_gap"),
+                              "low": val("scenario.steamline.lowest_balance"), "break_even": val("scenario.break_even_price")}
+    return _VOLUME_CACHE[key]
+
+
+def max_volume_without_funding(price, days, top=3000, step=50):
+    """Largest monthly kg (on the slider's grid) whose forecast needs no extra funding, or None."""
+    best = None
+    for kg in range(step, top + step, step):
+        if _rerun(kg, price, days)["need"] > 0:
+            break
+        best = kg
+    return best
+
+
+def _when(iso):
+    from datetime import date
+    try:
+        d = date.fromisoformat(str(iso))
+        return f"{d.day} {d:%b %Y}"
+    except ValueError:
+        return str(iso)
+
+
+def _icon(name):
+    paths = {"ok": '<path d="M5 12.5l4.2 4.2L19 7"/>', "warn": '<path d="M12 7v6M12 16.5v.5"/>',
+             "bad": '<path d="M7 7l10 10M17 7L7 17"/>', "info": '<path d="M12 11v6M12 7.5v.5"/>'}
+    return (f'<svg class="ico {name}" viewBox="0 0 24 24" aria-hidden=true><circle cx="12" cy="12" r="11"></circle>'
+            f'<g fill=none stroke=#fff stroke-width=2.6 stroke-linecap=round stroke-linejoin=round>{paths[name]}</g></svg>')
+
+
+def recommendation(live, fs, kg, price, days, most, href):
+    """The decision card: a plain-English verdict, two visuals (profit and cash) and the next steps to take."""
+    val = lambda k: float(live[k]["value"]) if k in live else 0.0  # noqa: E731
+    v = lambda k: narrator.fmt(live[k]) if k in live else "–"  # noqa: E731
+    link = lambda k: f'<a class=n href="/fact?id={quote(k)}">{esc(v(k))}</a>' if k in fs else esc(v(k))  # noqa: E731
+    kg, price, days = float(kg), float(price), float(days)
+    low, base_low, buffer = val("scenario.steamline.lowest_balance"), val("scenario.baseline.lowest_balance"), val("scenario.assumption.cash_buffer")
+    gap, extra = val("scenario.steamline.total_funding_gap"), val("scenario.steamline.extra_working_capital")
+    need, be = gap + extra, val("scenario.break_even_price")
+    when = _when(live.get("scenario.steamline.lowest_date", {}).get("value", ""))
+    sales, costs = kg * price, kg * be
+    margin = sales - costs
+    if be and price < be:
+        tone, badge = "bad", "Don't sell at this price"
+        head = f"Every kg loses money: £{price:,.2f}/kg is below your {link('scenario.break_even_price')} direct cost."
+    elif gap:
+        tone, badge = "bad", "Not without funding"
+        head = (f"It earns {_gbp0(margin)} a month, but your bank goes overdrawn around {esc(when)}. You would need £{need:,.0f} "
+                f"to stay above your safety cushion (£{gap:,.0f} just to stay out of the red).")
+    elif extra:
+        tone, badge = "warn", "Yes, with a cash plan"
+        head = (f"It earns {_gbp0(margin)} a month, but your bank dips to {esc(v('scenario.steamline.lowest_balance'))} on {esc(when)}: "
+                f"{esc(v('scenario.steamline.extra_working_capital'))} under your safety cushion.")
+    else:
+        tone, badge = "good", "Go ahead"
+        head = f"It earns {_gbp0(margin)} a month and your bank stays above your {link('scenario.assumption.cash_buffer')} safety cushion."
+
+    if sales > 0:
+        cw = min(max(costs / sales * 100, 0), 100)
+        profit = (f'<div class=viz-t>Where each month\'s £{sales:,.0f} of sales goes</div>'
+                  f'<div class=mbar><i class=c style="width:{cw:.1f}%"></i><i class=m style="width:{100 - cw:.1f}%"></i></div>'
+                  f'<div class=mleg><span><i class=c></i>Beans, roasting and bags {_gbp0(costs)}</span>'
+                  f'<span><i class=m></i>Yours to keep {_gbp0(margin)}</span></div>'
+                  f'<p class=muted>{kg:,.0f} kg × £{price:,.2f}. Break-even is {link("scenario.break_even_price")}, before rent, staff and overheads.</p>')
+    else:
+        profit = ""
+    lo, hi = min(0.0, low, base_low), max(base_low, buffer, low) * 1.15 or 1.0
+    pos = lambda x: max(0.0, min(100.0, (x - lo) / (hi - lo) * 100))  # noqa: E731
+    clamp = lambda x: max(9.0, min(91.0, pos(x)))  # noqa: E731
+    cash = (f'<div class=viz-t>Lowest bank balance in the next 13 weeks</div><div class=gauge>'
+            f'<span class="mk with t-{tone}" style="left:{clamp(low):.1f}%"><b>{"−" if low < 0 else ""}£{abs(low):,.2f}</b>with the order</span>'
+            f'<span class="mk without" style="left:{clamp(base_low):.1f}%"><b>{link("scenario.baseline.lowest_balance")}</b>without it</span>'
+            f'<div class=track><i class=zr style="width:{pos(0):.1f}%"></i><i class=za style="left:{pos(0):.1f}%;width:{pos(buffer) - pos(0):.1f}%"></i>'
+            f'<i class=zg style="left:{pos(buffer):.1f}%;right:0"></i><i class="dot t-{tone}" style="left:{pos(low):.1f}%"></i>'
+            f'<i class="dot ring" style="left:{pos(base_low):.1f}%"></i><i class=tick style="left:{pos(buffer):.1f}%"></i></div>'
+            f'<span class=cush style="left:{clamp(buffer):.1f}%">Safety cushion {link("scenario.assumption.cash_buffer")}</span></div>'
+            f'<div class=mleg><span><i class=zr></i>Overdrawn</span><span><i class=za></i>Below cushion</span><span><i class=zg></i>Safe</span></div>')
+
+    steps = []
+    if be and price < be:
+        steps.append(("bad", f"Charge more than {esc(v('scenario.break_even_price'))}",
+                      "Below that, each extra kg makes the loss bigger.", href(kg=f"{kg:g}", days=f"{days:g}", price=f"{max(round(be) + 2, price):g}")))
+    if need > 0 and most:
+        steps.append(("ok", f"Sell up to {most:,.0f} kg a month", "At this price and these terms, you need no extra funding.",
+                      href(kg=most, days=f"{days:g}", price=f"{price:g}")))
+    if need > 0 and days > 30:
+        try:
+            alt = _rerun(kg, price, 30)["need"]
+        except Exception:
+            alt = None
+        if alt is not None:
+            steps.append(("ok" if alt == 0 else "warn", "Ask to be paid in 30 days",
+                          "Then you need no extra funding." if alt == 0 else f"That cuts the funding you need from £{need:,.0f} to £{alt:,.0f}.",
+                          href(kg=f"{kg:g}", days=30, price=f"{price:g}")))
+    if need > 0:
+        steps.append(("warn", f"Line up £{need:,.0f} of short-term funding before {esc(when)}",
+                      "For example an overdraft or a short facility. Check with Fiona before you agree.", None))
+    if need == 0 and most and most > kg:
+        steps.append(("ok", f"You have room: up to {most:,.0f} kg a month", "Stays above your safety cushion at these terms.",
+                      href(kg=most, days=f"{days:g}", price=f"{price:g}")))
+    if need == 0:
+        steps.append(("ok", f"Get the {days:,.0f}-day payment terms in writing", "Your cash plan depends on being paid on time.", None))
+    if _paid_after_low(live):
+        steps.append(("info", "Price changes the profit, not the cash dip",
+                      "The customer's first payment arrives after your lowest point, so only volume and payment terms move it.", None))
+    lis = "".join(
+        f'<{"a" if h else "div"} class="step s-{t}"{f" href={chr(34)}{esc(h)}{chr(34)}" if h else ""}>{_icon(t)}'
+        f'<div><b>{s}</b><span>{d}</span></div>{"<em>Try it →</em>" if h else ""}</{"a" if h else "div"}>'
+        for t, s, d, h in steps)
+    return (f'<section class="card rec t-{tone}"><div class=rec-top>{_icon({"good": "ok"}.get(tone, tone))}<div>'
+            f'<div class=rec-badge>{badge}</div><p class=rec-head>{head}</p></div></div>'
+            f'<div class=rec-viz><div>{profit}</div><div>{cash}</div></div>'
+            f'<div class=rec-steps><div class=viz-t>What you can do</div>{lis}'
+            f'<button type=button class="step ask" data-ask="Should I take this order?">{_icon("info")}<div><b>Talk it through with your advisor</b>'
+            f'<span>Get advice on this exact scenario, with every figure linked to its source.</span></div><em>Ask →</em></button></div></section>')
+
+
+def volume_sensitivity(kg, price, days, error):
+    """Rerun the engine at several monthly volumes so Maya sees how much she can sell on these terms."""
+    if error:
+        return ""
+    kg, price = float(kg), float(price)
+    volumes = sorted({max(50, round(kg * m / 50) * 50) for m in (.25, .5, .75, 1, 1.5, 2)} | {kg})
+    try:
+        rows = [(v, _rerun(v, price, days)) for v in volumes]
+    except Exception:  # the sensitivity panel is extra; the main answer stands without it
+        return ""
+    top = max(max(r["need"] for _, r in rows), 1)
+    mtop = max(max(abs(v * (price - r["break_even"])) for v, r in rows), 1)
+    trs = []
+    for v, r in rows:
+        on = abs(v - kg) < .5
+        margin = v * (price - r["break_even"])
+        if r["low"] < 0:
+            status = f'<span class="tag bad">Overdrawn</span><small>low {_gbp0(r["low"])}</small>'
+        elif r["need"] > 0:
+            status = f'<span class="tag warn">Below cushion</span><small>low {_gbp0(r["low"])}</small>'
+        else:
+            status = f'<span class="tag good">Safe</span><small>low {_gbp0(r["low"])}</small>'
+        fund = (f'<div class=vbar><i style="width:{max(r["need"] / top * 100, 2):.1f}%"></i></div><b>£{r["need"]:,.0f}</b>'
+                if r["need"] > 0 else '<span class=ok>None needed</span>')
+        trs.append(f'<tr class="{"on" if on else ""}"><td><b>{v:,.0f} kg</b>{" · current" if on else ""}<small>£{v * price:,.0f} sales</small></td>'
+                   f'<td><div class="vbar m {"neg" if margin < 0 else ""}"><i style="width:{max(abs(margin) / mtop * 100, 2):.1f}%"></i></div>'
+                   f'<b class="{"bad" if margin < 0 else ""}">{_gbp0(margin)}</b></td><td>{status}</td><td>{fund}</td></tr>')
+    table = ('<table class=voltab><tr><th>Sell per month</th><th>Yours to keep each month</th><th>Cash</th>'
+             f'<th>Extra funding needed</th></tr>{"".join(trs)}</table>')
+    return charts.card("How much to sell", "More volume earns more, but ties up more cash",
+                       f"Same price (£{price:,.2f}/kg) and payment terms ({float(days):,.0f} days); only the monthly volume changes. "
+                       "Each row reruns the full 13-week forecast. Kept = sales minus beans, roasting and bags, before overheads.", table)
+
+
+DECISION = re.compile(r"\b(deal|order|orders|sell|selling|sold|take|accept|afford|should|volume|quantity|price|pricing|charge|terms|"
+                      r"funding|fund|loan|risk|customer|steamline|kg|kilos?|negotiate|break.?even|margin|profit|cash|forecast|simulat\w*)\b", re.I)
+
+
+def scenario_question(q, kg, price, days):
+    """Add the on-screen scenario to a decision question, filling only what the owner didn't say."""
+    q = q.strip()
+    if not q or not DECISION.search(q):
+        return q
+    parts = []
+    if not re.search(r"\d[\d,]*\s?kg", q, re.I):
+        parts.append(f"{float(kg):g} kg per month")
+    if not re.search(r"£\s?\d", q):
+        parts.append(f"at £{float(price):g}/kg")
+    if not re.search(r"\d+\s?days?", q, re.I):
+        parts.append(f"paid after {float(days):g} days")
+    return f"{q} (Scenario: {', '.join(parts)}.)" if parts else q
+
+
+def advisor_reply(form):
+    """HTML fragment for the advisor chat: the five-part grounded answer for the question in this scenario."""
+    q = str(form.get("q", ""))[:500]
+    if not q.strip():
+        return '<p class=muted>Type a question first.</p>'
+    if form.get("ctx", "1") == "1":
+        try:
+            q = scenario_question(q, form.get("kg", ""), form.get("price", ""), form.get("days", ""))
+        except ValueError:
+            pass
+    try:
+        response = ask.answer(q, "owner")
+    except Exception:
+        response = {"answer": {"text": "No verified answer is available."},
+                    "label": ask.unavailable_label("the answer service could not complete the request.")}
+    html = render_answer(response)
+    html = re.sub(r'<div class=part><div class=ph>(.*?)</div>(<ul>.*?</ul>|<p class=muted>None stated\.</p>)</div>',
+                  r'<details class=part><summary class=ph>\1</summary>\2</details>', html, flags=re.S)
+    pill = ""
+    if form.get("ctx", "1") == "1" and DECISION.search(q):
+        try:
+            r = _rerun(form.get("kg"), form.get("price"), form.get("days"))
+            pill = ('<span class="tag bad">Bank goes overdrawn</span>' if r["low"] < 0 else
+                    f'<span class="tag warn">Needs £{r["need"]:,.0f} extra cash</span>' if r["need"] > 0 else
+                    '<span class="tag good">Cash stays safe</span>')
+            pill = f'<div class=chat-pill>{pill}<small>{float(form.get("kg")):,.0f} kg · £{float(form.get("price")):,.2f}/kg · {float(form.get("days")):,.0f} days</small></div>'
+        except Exception:
+            pill = ""
+    return f'{pill}<p class="muted asked">Asked: {esc(q)}</p>' + html
+
+
+ADVISOR_QUESTIONS = ["Should I take this order?", "Can I afford these payment terms?",
+                     "What price do I need to break even?", "Why did my bank fall while sales grew?"]
+
+
+def advisor_dock(kg, price, days):
+    chips = "".join(f'<button type=button class=chip data-q="{esc(x)}">{esc(x)}</button>' for x in ADVISOR_QUESTIONS)
+    return (f'<div class=advisor id=advisor><button type=button class=adv-toggle aria-expanded=false aria-controls=adv-panel>'
+            f'Ask your advisor</button><section class=adv-panel id=adv-panel hidden aria-label="Advisor chat">'
+            f'<div class=adv-head><div><b>Finance advisor</b><div class=muted>Answers come from your records and the scenario above; '
+            f'every figure links to its source. Fiona reviews before you commit.</div></div>'
+            f'<button type=button class="adv-close alt" aria-label="Close chat">×</button></div>'
+            f'<div class=adv-log aria-live=polite><div class="msg bot">Ask me about this order. I rerun the forecast at '
+            f'<b class=ctxv>{float(kg):,.0f} kg/month, £{float(price):,.2f}/kg, paid after {float(days):,.0f} days</b> and explain what it means.</div></div>'
+            f'<div class=adv-chips>{chips}</div>'
+            f'<label class="muted adv-ctx"><input type=checkbox name=ctx checked> Use the scenario above</label>'
+            f'<form class="ask adv-form"><input type=text name=q placeholder="Should I take this order?" autocomplete=off maxlength=500 aria-label="Your question">'
+            f'<button>Send</button></form></section></div>')
+
+
+ADVISOR_JS = """<script>{const d=document.getElementById('advisor');if(d){
+const panel=d.querySelector('.adv-panel'),tog=d.querySelector('.adv-toggle'),log=d.querySelector('.adv-log'),
+form=d.querySelector('.adv-form'),inp=form.querySelector('input'),ctx=d.querySelector('input[name=ctx]'),K='larkhall-advisor';
+const st=JSON.parse(sessionStorage.getItem(K)||'{"open":false,"log":""}');
+const save=()=>sessionStorage.setItem(K,JSON.stringify({open:!panel.hidden,log:[...log.querySelectorAll('.msg.saved')].map(m=>m.outerHTML).join('')}));
+const show=o=>{panel.hidden=!o;tog.setAttribute('aria-expanded',o);tog.hidden=o;if(o)inp.focus();save()};
+if(st.log)log.insertAdjacentHTML('beforeend',st.log);show(st.open);log.scrollTop=log.scrollHeight;
+tog.onclick=()=>show(true);d.querySelector('.adv-close').onclick=()=>show(false);
+const val=n=>{const r=document.querySelector('form.card input[name='+n+']');return r?r.value:''};
+async function send(q){if(!q.trim())return;const u=document.createElement('div');u.className='msg me saved';u.textContent=q;log.append(u);
+const b=document.createElement('div');b.className='msg bot saved';b.innerHTML='<span class=muted>Checking the numbers…</span>';log.append(b);
+log.scrollTop=log.scrollHeight;inp.value='';
+try{const r=await fetch('/simulate/ask',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+body:new URLSearchParams({q,kg:val('kg'),price:val('price'),days:val('days'),ctx:ctx.checked?'1':'0'})});
+b.innerHTML=r.ok?await r.text():'<p class=bad>The advisor could not answer just now.</p>'}catch(e){b.innerHTML='<p class=bad>The advisor could not answer just now.</p>'}
+log.scrollTop=u.offsetTop-log.offsetTop-8;save()}
+form.addEventListener('submit',e=>{e.preventDefault();send(inp.value)});
+d.querySelectorAll('.chip').forEach(c=>c.onclick=()=>send(c.dataset.q));
+document.querySelectorAll('[data-ask]').forEach(c=>c.onclick=()=>{show(true);send(c.dataset.ask)});}}</script>"""
+
+
+def simulate_page(query):
     fs = facts()
     base = {k: fs[k] for k in fs if k.startswith("scenario.")}
     if "scenario.assumption.volume" not in base:
-        return page("/steamline", "Steamline", "<h1>Steamline</h1><p>Run <code>python -m engine</code> first.</p>")
+        return page("/simulate", "Simulation", "<h1>Simulation &amp; forecasting</h1><p>Run <code>python -m engine</code> first.</p>")
     num = lambda x: f"{float(x):g}"  # noqa: E731
-    kg = num(query.get("kg") or base["scenario.assumption.volume"]["value"])
-    days = num(query.get("days") or base["scenario.assumption.customer_terms"]["value"])
-    price = num(query.get("price") or base["scenario.assumption.price"]["value"])
+    offer = {k: num(base[f"scenario.assumption.{f}"]["value"]) for k, f in (("kg", "volume"), ("days", "customer_terms"), ("price", "price"))}
+    kg, days, price = (num(query.get(k) or offer[k]) for k in ("kg", "days", "price"))
     live, error = base, ""
     if any(k in query for k in ("kg", "days", "price")):
         try:
@@ -598,51 +902,46 @@ def steamline_page(query):
             live = json.loads(json.dumps(live, default=float))
         except Exception as e:  # bad input: keep the engine's own run
             live, error = base, f"Could not run that scenario: {e}"
+    if error:
+        kg, days, price = offer["kg"], offer["days"], offer["price"]
     v = lambda k: narrator.fmt(live[k]) if k in live else "–"  # noqa: E731
     link = lambda k: f'<a class=n href="/fact?id={quote(k)}">{esc(v(k))}</a>' if k in fs else esc(v(k))  # noqa: E731
-    gap = live.get("scenario.steamline.total_funding_gap", {}).get("value", 0)
-    extra = live.get("scenario.steamline.extra_working_capital", {}).get("value", 0)
-    if gap:
-        verdict = f'<div class="verdict bad">With these terms the bank goes overdrawn: you would need {esc(v("scenario.steamline.total_funding_gap"))} of funding.</div>'
-    elif extra:
-        verdict = (f'<div class="verdict warn">The bank stays above zero, but drops below the {esc(v("scenario.assumption.cash_buffer"))} minimum buffer. '
-                   f'You would need {esc(v("scenario.steamline.extra_working_capital"))} of extra working capital.</div>')
-    else:
-        verdict = '<div class="verdict good">With these terms the bank stays above the minimum cash buffer.</div>'
-    be = live.get("scenario.break_even_price", {}).get("value")
-    if be is not None and float(price) < be:
-        verdict += (f'<div class="verdict bad">At £{float(price):,.2f}/kg the price is below the {esc(v("scenario.break_even_price"))} '
-                    'break-even, so every kg loses money even before overheads.</div>')
-    elif _paid_after_low(live):
-        verdict += ('<p class=muted>Steamline pays after the forecast\'s lowest point, so price changes the profit but not the '
-                    'lowest balance. Shorter payment terms or lower volume move the cash.</p>')
-    weeks = sorted({m[1] for k in live if (m := re.match(r"scenario\.steamline\.week_(\d+)\.closing", k))})
-    buffer = live.get("scenario.assumption.cash_buffer", {}).get("value", 0)
-    vals = [(live.get(f"scenario.baseline.week_{w}.closing", {}).get("value", 0), live[f"scenario.steamline.week_{w}.closing"]["value"]) for w in weeks]
+    try:
+        most = None if error else max_volume_without_funding(price, days)
+    except Exception:
+        most = None
+    most_txt = "–" if most is None else f"{most:,.0f} kg"
+    href = lambda **o: "/simulate?" + "&".join(f"{k}={quote(str(o.get(k, offer[k])))}" for k in ("kg", "days", "price"))  # noqa: E731
+    presets = [("Order as emailed", href()), ("Half the volume", href(kg=num(float(offer["kg"]) / 2))),
+               ("Double the volume", href(kg=num(float(offer["kg"]) * 2))), ("Paid in 30 days", href(days="30")),
+               ("Price +£2/kg", href(price=num(float(offer["price"]) + 2)))]
+    if most:
+        presets.append(("Most you can sell without funding", href(kg=most, days=days, price=price)))
+    chips = "".join(f'<a href="{esc(h)}">{esc(t)}</a>' for t, h in presets)
     js = ("<script>document.querySelectorAll('input[type=range]').forEach(r=>{const o=document.getElementById(r.name+'_o');"
           "r.addEventListener('input',()=>o.textContent=o.dataset.pre+Number(r.value).toLocaleString()+o.dataset.post);"
           "r.addEventListener('change',()=>r.form.submit())})</script>")
-    body = (f'<div class=eyebrow>What-if · 13-week cash forecast from 1 Dec</div><h1>Should you take the Steamline deal?</h1>'
-            f'<p class=sub>Move the sliders. The engine reruns the full forecast from your real bank data each time.</p>'
+    body = (f'<div class=eyebrow>Simulation &amp; forecasting · 13-week cash forecast from 1 Dec</div><h1>What if you sell more?</h1>'
+            f'<p class=sub>Set how much a new wholesale order would buy, at what price and payment terms. The engine reruns the full '
+            f'forecast from your real bank data and projects your cash, sales and margin. Start from the Steamline email or try your own numbers.</p>'
             f'<form class=card><div class=slider>'
-            f'<div><label>Volume per month</label><output id=kg_o data-pre="" data-post=" kg">{float(kg):,.0f} kg</output>'
-            f'<input type=range name=kg min=200 max=3000 step=100 value="{esc(kg)}"></div>'
-            f'<div><label>Steamline pays after</label><output id=days_o data-pre="" data-post=" days">{float(days):,.0f} days</output>'
+            f'<div><label>Volume you would sell per month</label><output id=kg_o data-pre="" data-post=" kg">{float(kg):,.0f} kg</output>'
+            f'<input type=range name=kg min=50 max=3000 step=50 value="{esc(kg)}"></div>'
+            f'<div><label>Customer pays after</label><output id=days_o data-pre="" data-post=" days">{float(days):,.0f} days</output>'
             f'<input type=range name=days min=0 max=120 step=5 value="{esc(days)}"></div>'
             f'<div><label>Price per kg</label><output id=price_o data-pre="£" data-post="">£{float(price):,.2f}</output>'
             f'<input type=range name=price min=10 max=30 step=0.5 value="{esc(price)}"></div></div>'
-            f'<p style="margin:14px 0 0"><a class="btn alt" href="/steamline">Reset to the email\'s terms</a></p>'
-            f'<p class=bad>{esc(error)}</p></form>{verdict}'
-            f'<div class="grid g3">'
-            f'<div class=kpi><div class=l>Lowest balance without Steamline</div><div class=v>{link("scenario.baseline.lowest_balance")}</div><div class=s>{esc(v("scenario.baseline.lowest_date"))}</div></div>'
-            f'<div class="kpi {"bad" if extra or gap else "good"}"><div class=l>Lowest balance with Steamline</div><div class=v>{esc(v("scenario.steamline.lowest_balance"))}</div><div class=s>{esc(v("scenario.steamline.lowest_date"))}</div></div>'
-            f'<div class=kpi><div class=l>Break-even price (direct costs)</div><div class=v>{link("scenario.break_even_price")}</div><div class=s>Peak cash tied up: {esc(v("scenario.steamline.peak_cash_draw"))}</div></div></div>'
-            + charts.forecast(live, buffer) + terms_sensitivity(kg, price, days, error) +
+            f'<div class=chips>{chips}</div>'
+            f'<p class=bad>{esc(error)}</p></form>'
+            + (recommendation(live, fs, kg, price, days, most, href) if not error else '')
+            + charts.forecast(live, live.get("scenario.assumption.cash_buffer", {}).get("value", 0), ORDER) + volume_sensitivity(kg, price, days, error)
+            + terms_sensitivity(kg, price, days, error) +
             '<details class=card><summary><b>Assumptions the engine used</b> <span class=muted>(each one cites its source)</span></summary><table style="margin-top:12px">' + "".join(
                 f'<tr><td>{esc(f["label"])}</td><td><a class=n href="/fact?id={quote(k)}">{esc(narrator.fmt(f))}</a></td>'
                 f'<td class=muted>{esc(f["method"][:140])}</td></tr>'
-                for k, f in sorted(live.items()) if k.startswith("scenario.assumption.")) + "</table></details>" + js + charts.SCRIPT)
-    return page("/steamline", "Steamline", body)
+                for k, f in sorted(live.items()) if k.startswith("scenario.assumption.")) + "</table></details>"
+            + advisor_dock(kg, price, days) + js + ADVISOR_JS + charts.SCRIPT)
+    return page("/simulate", "Simulation", body)
 
 
 def changes_page(query):
@@ -694,13 +993,13 @@ def login_page(query):
             "<div class=logo style='justify-content:center;font-size:20px'><i></i>Larkhall Advisor</div>"
             "<h1 style='margin-top:22px'>Who's signing in?</h1><p class=sub>Your finance manager, supervised by your accountant.</p>"
             "<div class=who2>"
-            + card("maya", "linear-gradient(135deg,#8a4b22,#c9884a)", ["Monday briefing", "Ask about your business", "Steamline what-if"])
+            + card("maya", "linear-gradient(135deg,#8a4b22,#c9884a)", ["Monday overview", "Ask about your business", "Simulation & forecasting"])
             + card("fiona", "linear-gradient(135deg,#2f5d50,#5c9a85)", ["Approval queue", "Ask in accountant mode", "What changed this week"])
             + "</div><p class=muted style='margin-top:26px'>Demo sign-in: no password or real accounts.</p></div></main></html>")
 
 
 ROUTES = {"/": briefing_page, "/dashboard": dashboard_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
-          "/steamline": steamline_page, "/changes": changes_page, "/facts": facts_page}
+          "/simulate": simulate_page, "/steamline": simulate_page, "/changes": changes_page, "/facts": facts_page}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -737,6 +1036,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send("", code=HTTPStatus.SEE_OTHER, extra={
                     "Location": USERS[query["as"]][2], "Set-Cookie": f"demo_user={query['as']}; Path=/; SameSite=Lax"})
             return self.send(login_page(query))
+        if parts.path == "/steamline":
+            return self.send("", code=HTTPStatus.SEE_OTHER, extra={
+                "Location": "/simulate" + (f"?{parts.query}" if parts.query else "")})
         if parts.path == "/logout":
             return self.send("", code=HTTPStatus.SEE_OTHER, extra={
                 "Location": "/login", "Set-Cookie": "demo_user=; Path=/; Max-Age=0"})
@@ -767,6 +1069,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send(json.dumps({"error": str(e)}), "application/json", HTTPStatus.BAD_REQUEST)
             return self.send(json.dumps(r, default=str), "application/json")
+        if self.path == "/simulate/ask":
+            return self.send(advisor_reply(form))
         if self.path == "/rescan":
             watcher.rerun()
             close(reload=True)

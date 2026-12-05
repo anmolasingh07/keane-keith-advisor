@@ -74,7 +74,7 @@ def card(eyebrow, title, lead, inner, foot=""):
 
 
 # ---------------------------------------------------------------- Steamline: forecast lines
-def forecast(live, buffer):
+def forecast(live, buffer, name="Steamline"):
     weeks = sorted({m[1] for k in live if (m := re.match(r"scenario\.steamline\.week_(\d+)\.closing", k))})
     if not weeks:
         return ""
@@ -100,23 +100,23 @@ def forecast(live, buffer):
                " L".join(f"{sx(i):.1f},{sy(v):.1f}" for i, v in reversed(list(enumerate(with_)))) + " Z")
     dots = "".join(mark(f'<rect x="{sx(i) - 18:.1f}" y={T} width=36 height={H - T - B} fill=transparent />'
                         f'<circle cx="{sx(i):.1f}" cy="{sy(s):.1f}" r=4 fill="{BAD if s < buffer else SERIES[0]}" stroke="#fff" stroke-width=1.5 />',
-                        None, f"Week of {(start + timedelta(days=7 * i)):%d %b}: with Steamline {gbp(s)} · without {gbp(b)}")
+                        None, f"Week of {(start + timedelta(days=7 * i)):%d %b}: with {name} {gbp(s)} · without {gbp(b)}")
                    for i, (b, s) in enumerate(zip(base, with_)))
     k = min(range(n), key=lambda i: with_[i])
     labels = (f'<text x={W - R + 8} y="{sy(base[-1]) + 4:.1f}" class=lab style="fill:{MUTED}">Without {gbp(base[-1], short=True)}</text>'
               f'<text x={W - R + 8} y="{sy(with_[-1]) + 4:.1f}" class=lab style="fill:{SERIES[0]}">With {gbp(with_[-1], short=True)}</text>'
               f'<text x="{sx(k):.1f}" y="{sy(with_[k]) + 22:.1f}" text-anchor=middle class=call style="fill:{BAD}">Lowest week {gbp(with_[k], short=True)}</text>')
-    dashed = 'stroke-dasharray="6 4"'
-    svg = (f'<svg class=viz viewBox="0 0 {W} {H}" role=img aria-label="13-week bank forecast with and without Steamline">'
-           f'{grid}{zone}<path d="{gapfill}" fill="{SERIES[0]}" opacity=.12 />{line(base, OTHER, 2, dashed)}'
+    dash = 'stroke-dasharray="6 4"'
+    svg = (f'<svg class=viz viewBox="0 0 {W} {H}" role=img aria-label="13-week bank forecast with and without {esc(name)}">'
+           f'{grid}{zone}<path d="{gapfill}" fill="{SERIES[0]}" opacity=.12 />{line(base, OTHER, 2, dash)}'
            f'{line(with_, SERIES[0], 2.6)}{dots}{xs}{labels}</svg>')
     return ('<div class="card chapter"><div class=eyebrow>13-week forecast</div><h2>Where the bank goes, week by week</h2>'
-            '<p class=lead>The shaded wedge is the cash the deal ties up: you buy and roast beans weeks before Steamline pays. '
+            '<p class=lead>The shaded wedge is the cash the deal ties up: you buy and roast beans weeks before ' f'{esc(name)} pays. '
             'Red dots are weeks below the safety buffer.</p>'
-            f'{svg}{legend([("With Steamline", SERIES[0]), ("Without Steamline", OTHER), ("Cash tied up by the deal", "#e9d7cc"), ("Below safety buffer", BAD)])}</div>')
+            f'{svg}{legend([(f"With {name}", SERIES[0]), (f"Without {name}", OTHER), ("Cash tied up by the deal", "#e9d7cc"), ("Below safety buffer", BAD)])}</div>')
 
 
-def terms_sensitivity(rows, current_days):
+def terms_sensitivity(rows, current_days, name="Steamline"):
     """rows: [(days, extra_funding, lowest_balance)] from the engine. Bars show the funding each term length needs."""
     if not rows:
         return ""
@@ -136,11 +136,68 @@ def terms_sensitivity(rows, current_days):
         else:
             out.append(f'<text x={L} y="{y + 16:.1f}" class=lab style="fill:{GOOD}">✓ No extra funding · low {gbp(low, short=True)}</text>')
     svg = f'<svg class=viz viewBox="0 0 {W} {H}" role=img aria-label="Extra funding needed by payment terms">{"".join(out)}</svg>'
-    return card("Negotiate the terms", "How fast Steamline pays decides whether you need funding",
+    return card("Negotiate the terms", f"How fast {name} pays decides whether you need funding",
                 "Same volume and price; only the payment terms change. Each row is a full engine rerun. Bold is the current setting.", svg)
 
 
 CSS = """
+.rec{padding:26px 28px;border-width:2px}.rec.t-good{border-color:#bfe0cb}.rec.t-warn{border-color:#f1d9a4}.rec.t-bad{border-color:#f0c4b4}
+.ico{width:26px;height:26px;flex:none}.ico circle{fill:var(--good)}.ico.warn circle{fill:#d99a1e}.ico.bad circle{fill:var(--bad)}.ico.info circle{fill:#8a7f76}
+.rec-top{display:flex;gap:16px;align-items:flex-start}.rec-top .ico{width:46px;height:46px}
+.rec-badge{display:inline-block;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:3px 10px;border-radius:999px}
+.rec.t-good .rec-badge{background:var(--goodbg);color:var(--good)}.rec.t-warn .rec-badge{background:var(--warnbg);color:var(--warn)}.rec.t-bad .rec-badge{background:var(--badbg);color:var(--bad)}
+.rec-head{font-size:21px;font-weight:600;line-height:1.4;margin:8px 0 0;letter-spacing:-.01em;max-width:62ch}
+.rec-viz{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin:24px 0 8px;padding-top:20px;border-top:1px solid var(--line)}
+@media(max-width:760px){.rec-viz{grid-template-columns:1fr}}
+.viz-t{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:12px}
+.mbar{display:flex;height:26px;border-radius:9px;overflow:hidden;background:#f1ece6}.mbar i{display:block;height:100%}
+i.c{background:#c9b8a6}i.m{background:#3f9a68}i.zr{background:#e9a48d}i.za{background:#f3d38c}i.zg{background:#a9d6b8}
+.mleg{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:9px;font-size:13.5px;color:#44403c}
+.mleg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.rec .muted{font-size:13px;margin:8px 0 0}
+.gauge{position:relative;padding:46px 0 30px}.gauge .track{position:relative;height:14px;border-radius:999px;overflow:visible;background:#f1ece6}
+.gauge .track>i{position:absolute;top:0;bottom:0}.gauge .zr{left:0;border-radius:999px 0 0 999px}.gauge .zg{border-radius:0 999px 999px 0}
+.gauge .dot{width:20px;height:20px;border-radius:50%;top:-3px!important;bottom:auto!important;transform:translateX(-50%);border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.gauge .dot.t-good{background:var(--good)}.gauge .dot.t-warn{background:#d99a1e}.gauge .dot.t-bad{background:var(--bad)}
+.gauge .dot.ring{background:#fff;border:3px solid #78716c;box-shadow:none}
+.gauge .tick{width:2px;top:-6px!important;bottom:-6px!important;background:#57534e}
+.gauge .mk{position:absolute;top:0;transform:translateX(-50%);font-size:12px;color:var(--muted);text-align:center;line-height:1.2;white-space:nowrap}
+.gauge .mk b{display:block;font-size:15px;color:var(--ink)}.gauge .mk.with b{font-size:17px}.gauge .mk.t-bad b{color:var(--bad)}.gauge .mk.t-warn b{color:var(--warn)}
+.gauge .mk.without{top:4px;opacity:.8}.gauge .mk.with{z-index:1}
+.gauge .cush{position:absolute;bottom:0;transform:translateX(-50%);font-size:12px;color:#57534e;white-space:nowrap}
+.rec-steps{margin-top:22px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:10px}
+.step{display:flex;gap:14px;align-items:center;padding:13px 16px;border:1px solid var(--line);border-radius:14px;background:#fff;color:inherit;
+  text-decoration:none;text-align:left;font:inherit;width:100%;cursor:default}
+a.step,button.step{cursor:pointer}a.step:hover,button.step:hover{border-color:var(--brand2);background:#fdfbf8;filter:none}
+.step div{flex:1}.step b{display:block;font-size:15.5px}.step span{font-size:13.5px;color:var(--muted)}.step em{font-style:normal;font-weight:600;color:var(--brand);font-size:13.5px;white-space:nowrap}
+button.step.ask{background:#faf6f1;border-style:dashed}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.tag.good{background:var(--goodbg);color:var(--good)}.tag.warn{background:var(--warnbg);color:var(--warn)}.tag.bad{background:var(--badbg);color:var(--bad)}
+.voltab small{display:block;font-size:12px;color:var(--muted)}.voltab td small{margin-top:2px}.voltab .vbar.m i{background:#3f9a68}.voltab .vbar.neg i{background:var(--bad)}
+.voltab .ok{color:var(--good);font-weight:600}
+.chat-pill{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.chat-pill small{color:var(--muted);font-size:12px}
+.msg details.part{margin:6px 0 0;border-top:1px solid var(--line);padding-top:6px}.msg details.part summary{cursor:pointer;list-style:none}
+.msg details.part summary::after{content:" +";color:var(--muted)}.msg details[open].part summary::after{content:" −"}
+.msg .part.fiona{background:#f4efe8;border-radius:10px;padding:8px 10px;margin-top:8px}
+.voltab td{vertical-align:middle;font-variant-numeric:tabular-nums} .voltab tr.on td{background:#faf6f1}
+.vbar{display:inline-block;width:120px;height:10px;border-radius:999px;background:#f1ece6;margin-right:8px;vertical-align:middle;overflow:hidden}
+.vbar i{display:block;height:100%;background:#e3a58f;border-radius:999px}
+.advisor{position:fixed;right:22px;bottom:22px;z-index:40;font-size:14.5px}
+.adv-toggle[hidden]{display:none}
+.adv-toggle{box-shadow:0 8px 24px rgba(0,0,0,.18);padding:13px 20px;font-size:15px}
+.adv-panel{width:min(440px,calc(100vw - 32px));max-height:min(640px,calc(100vh - 110px));display:flex;flex-direction:column;
+  background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:0 18px 50px rgba(0,0,0,.18);overflow:hidden}
+.adv-panel[hidden]{display:none}
+.adv-head{display:flex;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.adv-head .muted{font-size:12px;margin-top:2px} .adv-close{padding:4px 12px;font-size:18px;line-height:1;height:32px}
+.adv-log{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-height:120px}
+.msg{padding:10px 13px;border-radius:14px;max-width:100%} .msg.me{align-self:flex-end;background:var(--ink);color:#fff;max-width:85%}
+.msg.bot{background:#faf8f4;border:1px solid var(--line)} .msg .answer{margin:0;padding:0;background:none;border:0;font-size:14px}
+.msg .answer .big{font-size:15px} .msg .asked{margin:0 0 6px;font-size:12px}
+.adv-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 8px}
+.chip{background:#fff;color:var(--ink);border:1px solid var(--line);padding:5px 11px;font-size:12.5px;font-weight:500}
+.chip:hover{border-color:var(--brand2);filter:none}
+.adv-ctx{display:block;padding:0 16px 8px;font-size:12px} .adv-form{padding:0 16px 16px} .adv-form input{min-width:0}
 .chapter h2{margin:6px 0 4px;font-size:22px;letter-spacing:-.01em}
 .chapter .lead{color:var(--muted);margin:0 0 14px;max-width:70ch}
 .viz{width:100%;height:auto;display:block;overflow:visible;font-family:inherit}

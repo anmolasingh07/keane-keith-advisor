@@ -22,7 +22,7 @@ python -m app
 
 Open [http://127.0.0.1:8001](http://127.0.0.1:8001). For model-assisted answers, set `GEMINI_API_KEY` before starting the app. The default provider is Google Gemini (`gemini-2.5-flash`), accessed through Gemini’s OpenAI-compatible endpoint. To use Anthropic Claude instead, set `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` for an account with credit. No key is required to run the app; the ask box uses checked, rule-based answers if the model is unavailable or its draft fails validation.
 
-For the demo, open a figure in **Briefing** to see its source, try different payment terms in **Steamline what-if**, then approve a flag in **Approvals** and return to Maya’s briefing to see it there.
+For the demo, open a figure in **Briefing** to see its source, try other volumes, prices and payment terms in **Simulation & forecasting** (and ask the advisor chat), then approve a flag in **Approvals** and return to Maya’s briefing to see it there.
 
 ## Built today, reused, and mocked
 

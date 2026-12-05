@@ -51,12 +51,44 @@ class AppTest(unittest.TestCase):
         with mock.patch.object(server, "status", lambda key, out=None: "accepted"):
             self.assertIn(server.esc(title), server.briefing_page({}).split("Checked by Fiona")[1])
 
-    def test_steamline_panel_reruns_the_engine(self):
-        base = server.steamline_page({})
-        worse = server.steamline_page({"kg": "2000", "days": "90", "price": "19.5"})
+    def test_simulation_reruns_the_engine(self):
+        base = server.simulate_page({})
+        worse = server.simulate_page({"kg": "2000", "days": "90", "price": "19.5"})
         self.assertIn(narrator.fmt(self.facts["scenario.steamline.lowest_balance"]), base)
         self.assertIn("overdrawn", worse)
-        self.assertIn("Could not run", server.steamline_page({"kg": "-5"}))
+        self.assertIn("Could not run", server.simulate_page({"kg": "-5"}))
+        self.assertIn('href="/simulate"', base.split("</header>")[0])
+        self.assertNotIn('href="/steamline"', base)
+
+    def test_simulation_projects_each_volume(self):
+        html = server.simulate_page({"kg": "1000", "days": "60", "price": "19.5"})
+        table = html.split("<table class=voltab>", 1)[1].split("</table>", 1)[0]
+        self.assertEqual(table.count("<tr"), 1 + 6)
+        self.assertIn("1,000 kg</b> · current", table)
+        self.assertIn(f"£{1000 * 19.5:,.0f}", table)
+        most = server.max_volume_without_funding("19.5", "60")
+        if most is not None:
+            self.assertEqual(server._rerun(most, 19.5, 60)["need"], 0)
+            self.assertIn(f"{most:,.0f} kg", html)
+            if most < 3000:
+                self.assertGreater(server._rerun(most + 50, 19.5, 60)["need"], 0)
+
+    def test_advisor_chat_answers_in_the_current_scenario(self):
+        self.assertIn("id=advisor", server.simulate_page({}))
+        q = server.scenario_question("Should I take this order?", "1200", "18", "45")
+        self.assertEqual(q, "Should I take this order? (Scenario: 1200 kg per month, at £18/kg, paid after 45 days.)")
+        self.assertEqual(server.scenario_question("Can I sell 800 kg at £21/kg?", "1200", "18", "45"),
+                         "Can I sell 800 kg at £21/kg? (Scenario: paid after 45 days.)")
+        self.assertEqual(server.scenario_question("Which cafes owe me money?", "1200", "18", "45"), "Which cafes owe me money?")
+        response = {"answer": {"text": "Yes on cash.", "facts": []}, "source": "rules"}
+        with mock.patch.object(server.ask, "answer", return_value=response) as ask:
+            html = server.advisor_reply({"q": "Should I take this order?", "kg": "1200", "price": "18", "days": "45", "ctx": "1"})
+            ask.assert_called_once_with(q, "owner")
+            self.assertIn('<div class="answer">', html)
+            server.advisor_reply({"q": "Should I take this order?", "kg": "1200", "ctx": "0"})
+            ask.assert_called_with("Should I take this order?", "owner")
+        real = server.advisor_reply({"q": "Should I take this order?", "kg": "2000", "price": "19.5", "days": "90", "ctx": "1"})
+        self.assertIn("overdrawn", real)
 
     def test_ask_renders_five_parts_and_linked_calculation(self):
         base = self.facts["cash_bridge.movement"]
