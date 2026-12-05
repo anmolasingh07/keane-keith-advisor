@@ -655,6 +655,109 @@ def max_volume_without_funding(price, days, top=3000, step=50):
     return best
 
 
+def _when(iso):
+    from datetime import date
+    try:
+        d = date.fromisoformat(str(iso))
+        return f"{d.day} {d:%b %Y}"
+    except ValueError:
+        return str(iso)
+
+
+def _icon(name):
+    paths = {"ok": '<path d="M5 12.5l4.2 4.2L19 7"/>', "warn": '<path d="M12 7v6M12 16.5v.5"/>',
+             "bad": '<path d="M7 7l10 10M17 7L7 17"/>', "info": '<path d="M12 11v6M12 7.5v.5"/>'}
+    return (f'<svg class="ico {name}" viewBox="0 0 24 24" aria-hidden=true><circle cx="12" cy="12" r="11"></circle>'
+            f'<g fill=none stroke=#fff stroke-width=2.6 stroke-linecap=round stroke-linejoin=round>{paths[name]}</g></svg>')
+
+
+def recommendation(live, fs, kg, price, days, most, href):
+    """The decision card: a plain-English verdict, two visuals (profit and cash) and the next steps to take."""
+    val = lambda k: float(live[k]["value"]) if k in live else 0.0  # noqa: E731
+    v = lambda k: narrator.fmt(live[k]) if k in live else "–"  # noqa: E731
+    link = lambda k: f'<a class=n href="/fact?id={quote(k)}">{esc(v(k))}</a>' if k in fs else esc(v(k))  # noqa: E731
+    kg, price, days = float(kg), float(price), float(days)
+    low, base_low, buffer = val("scenario.steamline.lowest_balance"), val("scenario.baseline.lowest_balance"), val("scenario.assumption.cash_buffer")
+    gap, extra = val("scenario.steamline.total_funding_gap"), val("scenario.steamline.extra_working_capital")
+    need, be = gap + extra, val("scenario.break_even_price")
+    when = _when(live.get("scenario.steamline.lowest_date", {}).get("value", ""))
+    sales, costs = kg * price, kg * be
+    margin = sales - costs
+    if be and price < be:
+        tone, badge = "bad", "Don't sell at this price"
+        head = f"Every kg loses money: £{price:,.2f}/kg is below your {link('scenario.break_even_price')} direct cost."
+    elif gap:
+        tone, badge = "bad", "Not without funding"
+        head = (f"It earns {_gbp0(margin)} a month, but your bank goes overdrawn around {esc(when)}. You would need £{need:,.0f} "
+                f"to stay above your safety cushion (£{gap:,.0f} just to stay out of the red).")
+    elif extra:
+        tone, badge = "warn", "Yes, with a cash plan"
+        head = (f"It earns {_gbp0(margin)} a month, but your bank dips to {esc(v('scenario.steamline.lowest_balance'))} on {esc(when)}: "
+                f"{esc(v('scenario.steamline.extra_working_capital'))} under your safety cushion.")
+    else:
+        tone, badge = "good", "Go ahead"
+        head = f"It earns {_gbp0(margin)} a month and your bank stays above your {link('scenario.assumption.cash_buffer')} safety cushion."
+
+    if sales > 0:
+        cw = min(max(costs / sales * 100, 0), 100)
+        profit = (f'<div class=viz-t>Where each month\'s £{sales:,.0f} of sales goes</div>'
+                  f'<div class=mbar><i class=c style="width:{cw:.1f}%"></i><i class=m style="width:{100 - cw:.1f}%"></i></div>'
+                  f'<div class=mleg><span><i class=c></i>Beans, roasting and bags {_gbp0(costs)}</span>'
+                  f'<span><i class=m></i>Yours to keep {_gbp0(margin)}</span></div>'
+                  f'<p class=muted>{kg:,.0f} kg × £{price:,.2f}. Break-even is {link("scenario.break_even_price")}, before rent, staff and overheads.</p>')
+    else:
+        profit = ""
+    lo, hi = min(0.0, low, base_low), max(base_low, buffer, low) * 1.15 or 1.0
+    pos = lambda x: max(0.0, min(100.0, (x - lo) / (hi - lo) * 100))  # noqa: E731
+    clamp = lambda x: max(9.0, min(91.0, pos(x)))  # noqa: E731
+    cash = (f'<div class=viz-t>Lowest bank balance in the next 13 weeks</div><div class=gauge>'
+            f'<span class="mk with t-{tone}" style="left:{clamp(low):.1f}%"><b>{"−" if low < 0 else ""}£{abs(low):,.2f}</b>with the order</span>'
+            f'<span class="mk without" style="left:{clamp(base_low):.1f}%"><b>{link("scenario.baseline.lowest_balance")}</b>without it</span>'
+            f'<div class=track><i class=zr style="width:{pos(0):.1f}%"></i><i class=za style="left:{pos(0):.1f}%;width:{pos(buffer) - pos(0):.1f}%"></i>'
+            f'<i class=zg style="left:{pos(buffer):.1f}%;right:0"></i><i class="dot t-{tone}" style="left:{pos(low):.1f}%"></i>'
+            f'<i class="dot ring" style="left:{pos(base_low):.1f}%"></i><i class=tick style="left:{pos(buffer):.1f}%"></i></div>'
+            f'<span class=cush style="left:{clamp(buffer):.1f}%">Safety cushion {link("scenario.assumption.cash_buffer")}</span></div>'
+            f'<div class=mleg><span><i class=zr></i>Overdrawn</span><span><i class=za></i>Below cushion</span><span><i class=zg></i>Safe</span></div>')
+
+    steps = []
+    if be and price < be:
+        steps.append(("bad", f"Charge more than {esc(v('scenario.break_even_price'))}",
+                      "Below that, each extra kg makes the loss bigger.", href(kg=f"{kg:g}", days=f"{days:g}", price=f"{max(round(be) + 2, price):g}")))
+    if need > 0 and most:
+        steps.append(("ok", f"Sell up to {most:,.0f} kg a month", "At this price and these terms, you need no extra funding.",
+                      href(kg=most, days=f"{days:g}", price=f"{price:g}")))
+    if need > 0 and days > 30:
+        try:
+            alt = _rerun(kg, price, 30)["need"]
+        except Exception:
+            alt = None
+        if alt is not None:
+            steps.append(("ok" if alt == 0 else "warn", "Ask to be paid in 30 days",
+                          "Then you need no extra funding." if alt == 0 else f"That cuts the funding you need from £{need:,.0f} to £{alt:,.0f}.",
+                          href(kg=f"{kg:g}", days=30, price=f"{price:g}")))
+    if need > 0:
+        steps.append(("warn", f"Line up £{need:,.0f} of short-term funding before {esc(when)}",
+                      "For example an overdraft or a short facility. Check with Fiona before you agree.", None))
+    if need == 0 and most and most > kg:
+        steps.append(("ok", f"You have room: up to {most:,.0f} kg a month", "Stays above your safety cushion at these terms.",
+                      href(kg=most, days=f"{days:g}", price=f"{price:g}")))
+    if need == 0:
+        steps.append(("ok", f"Get the {days:,.0f}-day payment terms in writing", "Your cash plan depends on being paid on time.", None))
+    if _paid_after_low(live):
+        steps.append(("info", "Price changes the profit, not the cash dip",
+                      "The customer's first payment arrives after your lowest point, so only volume and payment terms move it.", None))
+    lis = "".join(
+        f'<{"a" if h else "div"} class="step s-{t}"{f" href={chr(34)}{esc(h)}{chr(34)}" if h else ""}>{_icon(t)}'
+        f'<div><b>{s}</b><span>{d}</span></div>{"<em>Try it →</em>" if h else ""}</{"a" if h else "div"}>'
+        for t, s, d, h in steps)
+    return (f'<section class="card rec t-{tone}"><div class=rec-top>{_icon({"good": "ok"}.get(tone, tone))}<div>'
+            f'<div class=rec-badge>{badge}</div><p class=rec-head>{head}</p></div></div>'
+            f'<div class=rec-viz><div>{profit}</div><div>{cash}</div></div>'
+            f'<div class=rec-steps><div class=viz-t>What you can do</div>{lis}'
+            f'<button type=button class="step ask" data-ask="Should I take this order?">{_icon("info")}<div><b>Talk it through with your advisor</b>'
+            f'<span>Get advice on this exact scenario, with every figure linked to its source.</span></div><em>Ask →</em></button></div></section>')
+
+
 def volume_sensitivity(kg, price, days, error):
     """Rerun the engine at several monthly volumes so Maya sees how much she can sell on these terms."""
     if error:
@@ -666,19 +769,27 @@ def volume_sensitivity(kg, price, days, error):
     except Exception:  # the sensitivity panel is extra; the main answer stands without it
         return ""
     top = max(max(r["need"] for _, r in rows), 1)
+    mtop = max(max(abs(v * (price - r["break_even"])) for v, r in rows), 1)
     trs = []
     for v, r in rows:
         on = abs(v - kg) < .5
         margin = v * (price - r["break_even"])
-        bar = (f'<div class=vbar><i style="width:{max(r["need"] / top * 100, 2):.1f}%"></i></div>£{r["need"]:,.0f} needed'
-               if r["need"] > 0 else '<span class=ok>✓ No extra funding</span>')
-        trs.append(f'<tr class="{"on" if on else ""}"><td><b>{v:,.0f} kg</b>{" · current" if on else ""}</td><td>£{v * price:,.0f}</td>'
-                   f'<td class="{"bad" if margin < 0 else ""}">{_gbp0(margin)}</td><td>{_gbp0(r["low"])}</td><td>{bar}</td></tr>')
-    table = ('<table class=voltab><tr><th>Sell per month</th><th>Sales per month</th><th>Margin over direct costs</th>'
-             f'<th>Lowest bank balance</th><th>Extra funding to stay above buffer</th></tr>{"".join(trs)}</table>')
-    return charts.card("Volume projection", "What happens at each quantity you could sell",
+        if r["low"] < 0:
+            status = f'<span class="tag bad">Overdrawn</span><small>low {_gbp0(r["low"])}</small>'
+        elif r["need"] > 0:
+            status = f'<span class="tag warn">Below cushion</span><small>low {_gbp0(r["low"])}</small>'
+        else:
+            status = f'<span class="tag good">Safe</span><small>low {_gbp0(r["low"])}</small>'
+        fund = (f'<div class=vbar><i style="width:{max(r["need"] / top * 100, 2):.1f}%"></i></div><b>£{r["need"]:,.0f}</b>'
+                if r["need"] > 0 else '<span class=ok>None needed</span>')
+        trs.append(f'<tr class="{"on" if on else ""}"><td><b>{v:,.0f} kg</b>{" · current" if on else ""}<small>£{v * price:,.0f} sales</small></td>'
+                   f'<td><div class="vbar m {"neg" if margin < 0 else ""}"><i style="width:{max(abs(margin) / mtop * 100, 2):.1f}%"></i></div>'
+                   f'<b class="{"bad" if margin < 0 else ""}">{_gbp0(margin)}</b></td><td>{status}</td><td>{fund}</td></tr>')
+    table = ('<table class=voltab><tr><th>Sell per month</th><th>Yours to keep each month</th><th>Cash</th>'
+             f'<th>Extra funding needed</th></tr>{"".join(trs)}</table>')
+    return charts.card("How much to sell", "More volume earns more, but ties up more cash",
                        f"Same price (£{price:,.2f}/kg) and payment terms ({float(days):,.0f} days); only the monthly volume changes. "
-                       "Each row is a full 13-week engine rerun. Sales = kg × price; margin = kg × (price − direct-cost break-even).", table)
+                       "Each row reruns the full 13-week forecast. Kept = sales minus beans, roasting and bags, before overheads.", table)
 
 
 DECISION = re.compile(r"\b(deal|order|orders|sell|selling|sold|take|accept|afford|should|volume|quantity|price|pricing|charge|terms|"
@@ -715,7 +826,20 @@ def advisor_reply(form):
     except Exception:
         response = {"answer": {"text": "No verified answer is available."},
                     "label": ask.unavailable_label("the answer service could not complete the request.")}
-    return f'<p class="muted asked">Asked: {esc(q)}</p>' + render_answer(response)
+    html = render_answer(response)
+    html = re.sub(r'<div class=part><div class=ph>(.*?)</div>(<ul>.*?</ul>|<p class=muted>None stated\.</p>)</div>',
+                  r'<details class=part><summary class=ph>\1</summary>\2</details>', html, flags=re.S)
+    pill = ""
+    if form.get("ctx", "1") == "1" and DECISION.search(q):
+        try:
+            r = _rerun(form.get("kg"), form.get("price"), form.get("days"))
+            pill = ('<span class="tag bad">Bank goes overdrawn</span>' if r["low"] < 0 else
+                    f'<span class="tag warn">Needs £{r["need"]:,.0f} extra cash</span>' if r["need"] > 0 else
+                    '<span class="tag good">Cash stays safe</span>')
+            pill = f'<div class=chat-pill>{pill}<small>{float(form.get("kg")):,.0f} kg · £{float(form.get("price")):,.2f}/kg · {float(form.get("days")):,.0f} days</small></div>'
+        except Exception:
+            pill = ""
+    return f'{pill}<p class="muted asked">Asked: {esc(q)}</p>' + html
 
 
 ADVISOR_QUESTIONS = ["Should I take this order?", "Can I afford these payment terms?",
@@ -752,9 +876,10 @@ log.scrollTop=log.scrollHeight;inp.value='';
 try{const r=await fetch('/simulate/ask',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
 body:new URLSearchParams({q,kg:val('kg'),price:val('price'),days:val('days'),ctx:ctx.checked?'1':'0'})});
 b.innerHTML=r.ok?await r.text():'<p class=bad>The advisor could not answer just now.</p>'}catch(e){b.innerHTML='<p class=bad>The advisor could not answer just now.</p>'}
-log.scrollTop=log.scrollHeight;save()}
+log.scrollTop=u.offsetTop-log.offsetTop-8;save()}
 form.addEventListener('submit',e=>{e.preventDefault();send(inp.value)});
-d.querySelectorAll('.chip').forEach(c=>c.onclick=()=>send(c.dataset.q));}}</script>"""
+d.querySelectorAll('.chip').forEach(c=>c.onclick=()=>send(c.dataset.q));
+document.querySelectorAll('[data-ask]').forEach(c=>c.onclick=()=>{show(true);send(c.dataset.ask)});}}</script>"""
 
 
 def simulate_page(query):
@@ -778,25 +903,6 @@ def simulate_page(query):
         kg, days, price = offer["kg"], offer["days"], offer["price"]
     v = lambda k: narrator.fmt(live[k]) if k in live else "–"  # noqa: E731
     link = lambda k: f'<a class=n href="/fact?id={quote(k)}">{esc(v(k))}</a>' if k in fs else esc(v(k))  # noqa: E731
-    gap = live.get("scenario.steamline.total_funding_gap", {}).get("value", 0)
-    extra = live.get("scenario.steamline.extra_working_capital", {}).get("value", 0)
-    if gap:
-        verdict = f'<div class="verdict bad">With these terms the bank goes overdrawn: you would need {esc(v("scenario.steamline.total_funding_gap"))} of funding.</div>'
-    elif extra:
-        verdict = (f'<div class="verdict warn">The bank stays above zero, but drops below the {esc(v("scenario.assumption.cash_buffer"))} minimum buffer. '
-                   f'You would need {esc(v("scenario.steamline.extra_working_capital"))} of extra working capital.</div>')
-    else:
-        verdict = '<div class="verdict good">With these terms the bank stays above the minimum cash buffer.</div>'
-    be = live.get("scenario.break_even_price", {}).get("value")
-    if be is not None and float(price) < be:
-        verdict += (f'<div class="verdict bad">At £{float(price):,.2f}/kg the price is below the {esc(v("scenario.break_even_price"))} '
-                    'break-even, so every kg loses money even before overheads.</div>')
-    elif _paid_after_low(live):
-        verdict += ('<p class=muted>The customer pays after the forecast\'s lowest point, so price changes the profit but not the '
-                    'lowest balance. Shorter payment terms or lower volume move the cash.</p>')
-    buffer = live.get("scenario.assumption.cash_buffer", {}).get("value", 0)
-    sales = float(kg) * float(price)
-    margin = float(kg) * (float(price) - float(be or 0))
     try:
         most = None if error else max_volume_without_funding(price, days)
     except Exception:
@@ -823,16 +929,9 @@ def simulate_page(query):
             f'<div><label>Price per kg</label><output id=price_o data-pre="£" data-post="">£{float(price):,.2f}</output>'
             f'<input type=range name=price min=10 max=30 step=0.5 value="{esc(price)}"></div></div>'
             f'<div class=chips>{chips}</div>'
-            f'<p class=bad>{esc(error)}</p></form>{verdict}'
-            f'<div class=grid>'
-            f'<div class="kpi {"bad" if extra or gap else "good"}"><div class=l>Lowest bank balance with the order</div><div class=v>{esc(v("scenario.steamline.lowest_balance"))}</div>'
-            f'<div class=s>{esc(v("scenario.steamline.lowest_date"))} · without: {link("scenario.baseline.lowest_balance")}</div></div>'
-            f'<div class=kpi><div class=l>Projected sales per month</div><div class=v>£{sales:,.0f}</div><div class=s>{float(kg):,.0f} kg × £{float(price):,.2f}</div></div>'
-            f'<div class="kpi {"bad" if margin < 0 else "good"}"><div class=l>Margin over direct costs per month</div><div class=v>{_gbp0(margin)}</div>'
-            f'<div class=s>Break-even {link("scenario.break_even_price")} · peak cash tied up {esc(v("scenario.steamline.peak_cash_draw"))}</div></div>'
-            f'<div class=kpi><div class=l>Most you can sell without extra funding</div><div class=v>{most_txt}</div>'
-            f'<div class=s>per month, at this price and these terms</div></div></div>'
-            + charts.forecast(live, buffer, ORDER) + volume_sensitivity(kg, price, days, error)
+            f'<p class=bad>{esc(error)}</p></form>'
+            + (recommendation(live, fs, kg, price, days, most, href) if not error else '')
+            + charts.forecast(live, live.get("scenario.assumption.cash_buffer", {}).get("value", 0), ORDER) + volume_sensitivity(kg, price, days, error)
             + terms_sensitivity(kg, price, days, error) +
             '<details class=card><summary><b>Assumptions the engine used</b> <span class=muted>(each one cites its source)</span></summary><table style="margin-top:12px">' + "".join(
                 f'<tr><td>{esc(f["label"])}</td><td><a class=n href="/fact?id={quote(k)}">{esc(narrator.fmt(f))}</a></td>'
