@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 from collections import defaultdict
 from datetime import datetime
@@ -8,12 +9,19 @@ from decimal import Decimal
 from pathlib import Path
 
 import pdfplumber
+import pytest
 from openpyxl import load_workbook
 
 from ingest.spreadsheet.read import read
 
 
-PACK = Path(__file__).resolve().parents[2] / "data" / "pack"
+ROOT = Path(__file__).resolve().parents[2]
+PACK = Path(os.environ.get("KK_PACK", ROOT / "data" / "pack"))
+pytestmark = pytest.mark.skipif(
+    not (PACK / "schema").exists(),
+    reason="pack not in data/pack (set KK_PACK)",
+)
+
 WORKBOOK = PACK / "clients/larkhall/spreadsheet/Larkhall accounts 2026-27.xlsx"
 
 
