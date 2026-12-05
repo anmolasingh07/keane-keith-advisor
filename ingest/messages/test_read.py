@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
+
+import pytest
 
 from ingest.messages.read import read
 
 
-PACK = Path(__file__).resolve().parents[2] / "data" / "pack"
+ROOT = Path(__file__).resolve().parents[2]
+PACK = Path(os.environ.get("KK_PACK", ROOT / "data" / "pack"))
+pytestmark = pytest.mark.skipif(
+    not (PACK / "schema").exists(),
+    reason="pack not in data/pack (set KK_PACK)",
+)
+
 CHAT = (
     PACK
     / "this-week"
