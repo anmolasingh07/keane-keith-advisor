@@ -30,6 +30,7 @@ GREEN_SUPPLIERS = {"Altiplano Coffee Traders", "Bluebell Coffee Imports Ltd", "M
 PACKAGING_SUPPLIERS = {
     "Northfold Labels", "Pressmark Packaging Ltd", "South London Packaging", "Vauxhall Packaging Co",
 }
+PACKAGING_ITEMS = re.compile(r"\b(?:packing tape|dispatch labels|mailer boxes)\b", re.I)
 DOCUMENT_DATE = re.compile(r"^Date\s+(\S+)", re.M)
 
 
@@ -149,7 +150,9 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
             posted[label] = row
             if supplier in GREEN_SUPPLIERS:
                 kind = "green_coffee"
-            elif supplier in PACKAGING_SUPPLIERS:
+            elif supplier in PACKAGING_SUPPLIERS or (
+                folder == "receipts" and supplier == "Supplies Online" and PACKAGING_ITEMS.search(content)
+            ):
                 kind = "packaging"
             elif supplier == "Stockwell Arches Ltd" and label.startswith("SA-RENT-"):
                 kind = "rent"

@@ -13,6 +13,7 @@ class LarkhallPNLTest(unittest.TestCase):
         facts, flags = build(cls.close)
         cls.facts = {fact["id"]: fact for fact in facts}
         cls.flags = {flag["key"]: flag for flag in flags}
+        cls.records = load_close("worked", data=cls.close.data).records | cls.close.records
         cls.fact_count = len(facts)
         cls.flag_count = len(flags)
 
@@ -62,7 +63,7 @@ class LarkhallPNLTest(unittest.TestCase):
                 self.assertEqual(self.facts[prefix + "result"]["value"],
                                  self.facts[prefix + "revenue.total"]["value"] - recost)
 
-        evidence = [self.close.records[ref][0] for ref in self.facts["pnl.2026-09.cost.total"]["sources"]]
+        evidence = [self.records[ref][0] for ref in self.facts["pnl.2026-09.cost.total"]["sources"]]
         self.assertFalse(any("BE-4102" in file for file in evidence))
         self.assertIn("pnl.2026-09.depreciation", self.flags)
         self.assertIn("pnl.2026-10.bci-5512", self.flags)
@@ -90,12 +91,11 @@ class LarkhallPNLTest(unittest.TestCase):
         self.assertEqual(flag["detail"].count("?"), 1)
 
     def test_sources_resolve_to_close_records(self):
-        records = load_close("worked", data=self.close.data).records | self.close.records
         self.assertEqual(len(self.facts), self.fact_count)
         self.assertEqual(len(self.flags), self.flag_count)
         for fact in self.facts.values():
             self.assertTrue(fact["sources"], fact["id"])
-            self.assertLessEqual(set(fact["sources"]), records.keys(), fact["id"])
+            self.assertLessEqual(set(fact["sources"]), self.records.keys(), fact["id"])
         for flag in self.flags.values():
             self.assertLessEqual(set(flag["sources"]), self.close.records.keys(), flag["key"])
         for month in ("2026-09", "2026-10", "2026-11"):
@@ -110,19 +110,35 @@ class LarkhallPNLTest(unittest.TestCase):
             "2026-10": ("248.49", "162.72", ("MGC-2026-0915", "ACT-2026-0918")),
             "2026-11": ("371.32", "13466.09", ("MGC-2026-1014", "ACT-2026-1016")),
         }
-        records = load_close("worked", data=self.close.data).records | self.close.records
         for month, (fx, result, invoices) in expected.items():
             with self.subTest(month=month):
                 fact = self.facts[f"pnl.{month}.cost.fx"]
                 self.assertEqual(fact["value"], Decimal(fx))
                 self.assertEqual(self.facts[f"pnl.{month}.result"]["value"], Decimal(result))
-                evidence = [records[ref] for ref in fact["sources"]]
+                evidence = [self.records[ref] for ref in fact["sources"]]
                 self.assertEqual(sum(file.endswith("exchange_rates_summary.csv") for file, _, _ in evidence), 1)
                 bank = [text for file, _, text in evidence if file.endswith(f"/bank/{month}.csv")]
                 self.assertEqual(len(bank), 2)
                 for invoice in invoices:
                     self.assertTrue(any(file.endswith(f"{invoice}.pdf") for file, _, _ in evidence))
                     self.assertTrue(any(invoice in text for text in bank))
+
+    def test_supplies_online_packaging_receipts_are_not_other_costs(self):
+        expected = {
+            "2026-09": ("1366.00", "3420.22", ("CD-0113",)),
+            "2026-10": ("1882.00", "4432.77", ("CD-0119",)),
+            "2026-11": ("1802.00", "4226.34", ("CD-0123", "CD-0127")),
+        }
+        for month, (packaging, other, receipts) in expected.items():
+            with self.subTest(month=month):
+                packaging_fact = self.facts[f"pnl.{month}.cost.packaging"]
+                other_fact = self.facts[f"pnl.{month}.cost.other"]
+                self.assertEqual(packaging_fact["value"], Decimal(packaging))
+                self.assertEqual(other_fact["value"], Decimal(other))
+                refs = {entry["refs"][0] for entry in self.close.entries[7] if entry["label"] in receipts}
+                self.assertEqual(len(refs), len(receipts))
+                self.assertLessEqual(refs, set(packaging_fact["sources"]))
+                self.assertTrue(refs.isdisjoint(other_fact["sources"]))
 
     def test_recomputable_methods_use_their_cited_fields(self):
         prefix = "pnl.2026-09."
