@@ -34,6 +34,11 @@ class Ledger:
         self._derived[fact_id] = entry
         return fact_id
 
+    def add(self, entry):
+        """Register a derived entry under its own stable id (used by agent.query tools)."""
+        self._derived[entry["id"]] = entry
+        return entry["id"]
+
     def get(self, fact_id):
         return self._derived.get(fact_id, self.facts.get(fact_id))
 
