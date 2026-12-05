@@ -8,8 +8,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.parse import urlencode
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from app import Handler, Workspace, payout_detail
@@ -139,7 +139,7 @@ class ReconciliationTests(unittest.TestCase):
 
     def test_http_vat_source_and_review(self):
         with TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            with patch.dict("os.environ", {"ALLOWED_HOSTS": "preview.example.test"}):
+            with patch.dict("os.environ", {"ALLOWED_HOSTS": "preview.example.test,.approved.test"}):
                 server.workspace = Workspace(DATA, Path(tmp) / "review.sqlite3")
             server.workspace.cache["open"] = self.draft
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -149,13 +149,18 @@ class ReconciliationTests(unittest.TestCase):
                 with urlopen(base + path, timeout=15) as response:
                     return response.read().decode()
             try:
-                for path, data in (("/?view=review", None), ("/decision", b"decision=accepted")):
-                    request = Request(base + path, data=data, headers={"Host": "unrelated.test:8000"})
+                for path, data, host in (
+                    ("/?view=review", None, "unrelated.test:8000"),
+                    ("/decision", b"decision=accepted", "unrelated.test:8000"),
+                    ("/?view=review", None, "unapproved.test:8000"),
+                ):
+                    request = Request(base + path, data=data, headers={"Host": host})
                     with self.assertRaises(HTTPError) as response:
                         urlopen(request, timeout=15)
                     self.assertEqual(response.exception.code, 403)
-                with urlopen(Request(base + "/", headers={"Host": "Preview.Example.Test:8000"}), timeout=15) as response:
-                    self.assertEqual(response.status, 200)
+                for host in ("Preview.Example.Test:8000", "site.approved.test:8000"):
+                    with urlopen(Request(base + "/", headers={"Host": host}), timeout=15) as response:
+                        self.assertEqual(response.status, 200)
                 self.assertIn("£1,324.62", get("/"))
                 box = get("/?view=box&n=1")
                 self.assertIn("Box 1 · £2,548.58", box)

@@ -19,7 +19,7 @@ python app.py
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000). No API key or model is needed. You can pass `--port`, `--data` (the extracted archive root) and `--db` (the local SQLite path). This is a single-reviewer tool intended for local use, not an authenticated multi-user service.
 
-Requests are accepted for `localhost` and `127.0.0.1` by default. If a trusted local preview or proxy sends another Host header, set `ALLOWED_HOSTS` to a comma-separated list of its hostnames without ports before starting the app (for example, `ALLOWED_HOSTS=preview.example.test python app.py`). This is not authentication; do not expose the workspace publicly.
+Requests are accepted for `localhost` and `127.0.0.1` by default. For a trusted preview or proxy, set `ALLOWED_HOSTS` to a comma-separated list of hostnames without ports before starting the app (for example, `ALLOWED_HOSTS=preview.example.test python app.py`). A leading dot, like `.example.test`, allows all subdomains of that suffix; prefer exact hosts unless you trust the entire suffix. This is not authentication; do not expose the workspace publicly.
 
 ## Try the workflow
 

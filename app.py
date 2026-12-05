@@ -258,8 +258,11 @@ class Handler(BaseHTTPRequestHandler):
     def check_host(self):
         hosts = self.headers.get_all("Host", [])
         match = re.fullmatch(r"([a-zA-Z0-9.-]+)(?::[0-9]+)?", hosts[0]) if len(hosts) == 1 else None
-        if match and match[1].lower() in self.server.workspace.allowed_hosts:
-            return True
+        if match:
+            host = match[1].lower()
+            if any(host.endswith(rule) and len(host) > len(rule) if rule.startswith(".") else host == rule
+                   for rule in self.server.workspace.allowed_hosts):
+                return True
         self.send_error(HTTPStatus.FORBIDDEN, "Host not allowed")
         return False
 
