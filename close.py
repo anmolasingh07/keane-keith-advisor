@@ -123,11 +123,13 @@ class Close:
                         else:
                             self.unique(self.activity, r["balance_transaction_id"], r, ref)
                     elif kind == "till":
-                        ident = r["transaction_id"]
-                        line = {name: r.get(name) or "" for name in till_fields}
-                        key = tuple(tuple(value) if name is None else value for name, value in line.items())
+                        if not r["transaction_id"]:
+                            self.flag("Missing transaction ID", "Cannot deduplicate this row; excluded.", [ref])
+                            continue
+                        key = tuple(tuple(r.get(name) or ()) if name is None else r.get(name) or ""
+                                    for name in till_fields)
                         till_occurrences[key] += 1
-                        self.unique(till_rows, (key, till_occurrences[key]) if ident else ident, line, ref)
+                        till_rows.setdefault((key, till_occurrences[key]), (r, ref))
                 except (KeyError, ValueError, ArithmeticError):
                     self.flag("Unreadable row", "This row was excluded. Check the date and amount fields.", [ref])
         incomplete_payouts = set()
@@ -359,6 +361,8 @@ class Close:
         groups = defaultdict(list)
         for r, ref in raw_rows.values():
             try:
+                if not (r["net_sales"] or "").strip():
+                    raise ValueError("Missing Net Sales")
                 when, net = day(r["date"]), money(r["net_sales"])
                 if r["category"] not in {"Hot Drinks", "Coffee Beans"}:
                     raise ValueError("Unknown market category")

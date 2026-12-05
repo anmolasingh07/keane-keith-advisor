@@ -187,6 +187,25 @@ class ReconciliationTests(unittest.TestCase):
             self.assertTrue(any("discounts: £30" in result.records[ref][2] for ref in sale["refs"]))
             self.assertNotIn("Conflicting duplicate", {item["title"] for item in result.issues.values()})
 
+    def test_tillpoint_rows_without_net_sales_are_flagged_and_excluded(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            shutil.copytree(DATA, data)
+            (data / "this-week/larkhall/short-till.csv").write_text(
+                "Date,Category,Transaction ID,Net Sales\n"
+                "2026-11-29,Hot Drinks,TP-short\n"
+                "2026-11-30,Hot Drinks,TP-blank,\n", encoding="utf-8")
+
+            result = Close(data, "open")
+            refs = [ref for item in result.issues.values() if item["title"] == "Unreadable TillPoint row"
+                    for ref in item["refs"]]
+            self.assertCountEqual([result.records[ref][:2] for ref in refs], [
+                ("this-week/larkhall/short-till.csv", "row 2"),
+                ("this-week/larkhall/short-till.csv", "row 3"),
+            ])
+            for box in (1, 6, 7):
+                self.assertEqual(result.entries[box], self.draft.entries[box])
+
     def test_stripe_description_is_optional_for_activity_and_payout(self):
         with TemporaryDirectory() as tmp:
             data = Path(tmp) / "data"
