@@ -2,6 +2,7 @@
 from importlib import import_module
 
 from engine.base import ROOT, flag_from_issue, load_close, write_outputs
+from engine.headline import write_headline
 
 
 PRODUCERS = (
@@ -42,7 +43,8 @@ def main(*, out=ROOT / "out"):
             facts.extend(more_facts)
             flags.extend(more_flags)
     write_outputs(facts, flags, out=out)
-    print(f"Wrote {len(facts)} facts and {len(flags)} flags to {out}/")
+    write_headline(out=out)
+    print(f"Wrote {len(facts)} facts, {len(flags)} flags and headline.json to {out}/")
 
 
 if __name__ == "__main__":
