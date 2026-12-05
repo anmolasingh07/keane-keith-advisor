@@ -32,7 +32,7 @@ def call(name="calc", **args):
 
 class PlannerTest(unittest.TestCase):
     def setUp(self):
-        env = patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}, clear=True)
+        env = patch.dict(os.environ, {"LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "test-key"}, clear=True)
         env.start()
         self.addCleanup(env.stop)
         client = patch.object(ask.urllib.request, "urlopen")
@@ -149,7 +149,7 @@ class PlannerTest(unittest.TestCase):
 
     def test_disabled_and_missing_key(self):
         self.assertEqual(self.answer(use_llm=False)["label"], "Claude unavailable: disabled (use_llm=False)")
-        with patch.dict(os.environ, clear=True):
+        with patch.dict(os.environ, {"LLM_PROVIDER": "anthropic"}, clear=True):
             r = self.answer()
         self.assertEqual(r["label"], "Claude unavailable: ANTHROPIC_API_KEY not set")
         self.assertEqual(r["source"], "rules")
@@ -200,7 +200,7 @@ class PlannerTest(unittest.TestCase):
         raw = json.load(draft("Sales total {f1}.", ["d1"]))["content"][0]["text"]
         self.http.side_effect = [completion(content=None, tool_calls=[call]), completion(content=raw)]
         facts = {**FACTS, "wholesale": {**FACTS["wholesale"], "sources": ["x" * 5000]}}
-        with patch.dict(os.environ, {"LLM_PROVIDER": "GeMiNi", "GEMINI_API_KEY": "test-gemini-key"}):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-gemini-key"}, clear=True):
             r = ask.answer("How much in sales?", facts=facts, flags=[])
 
         req = self.http.call_args_list[0].args[0]
@@ -222,7 +222,13 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(r["source"], "gemini")
 
     def test_gemini_missing_key_model_override_and_http_error(self):
-        with patch.dict(os.environ, {"LLM_PROVIDER": "gemini", "GEMINI_MODEL": "gemini-custom-flash"}):
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}, clear=True):
+            r = self.answer()
+            self.assertEqual(r["label"], "Gemini unavailable: GEMINI_API_KEY not set")
+            self.assertEqual(r["model"], "gemini-2.5-flash")
+            self.http.assert_not_called()
+
+        with patch.dict(os.environ, {"LLM_PROVIDER": "GeMiNi", "GEMINI_MODEL": "gemini-custom-flash"}):
             r = self.answer()
             self.assertEqual(r["label"], "Gemini unavailable: GEMINI_API_KEY not set")
             self.assertEqual(r["model"], "gemini-custom-flash")

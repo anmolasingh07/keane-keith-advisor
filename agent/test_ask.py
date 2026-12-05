@@ -1,7 +1,9 @@
 """Runs agent/evals_rules.json through the ask agent (rule-based planner, no API key needed)."""
 import json
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from agent import ask, narrator
 from agent.test_narrator import real_facts
@@ -41,6 +43,7 @@ class AskEvals(unittest.TestCase):
                 for fid, f in r["facts"].items():
                     self.assertTrue(f["sources"], fid)
 
+    @patch.dict(os.environ, {"LLM_PROVIDER": "anthropic"})
     def test_model_answer_with_unverified_number_is_rejected(self):
         original = ask._claude
         ask._claude = lambda *a: {"answer": {"text": "Cash fell about £9,300.", "facts": []}, "how_we_know": [],
@@ -52,6 +55,7 @@ class AskEvals(unittest.TestCase):
         self.assertEqual(r["source"], "rules")
         self.assertIn("£9,300", r["rejected"])
 
+    @patch.dict(os.environ, {"LLM_PROVIDER": "anthropic"})
     def test_model_placeholder_to_unknown_fact_is_rejected(self):
         original = ask._claude
         ask._claude = lambda *a: {"answer": {"text": "Profit was {fact:made.up}.", "facts": []}, "how_we_know": [],

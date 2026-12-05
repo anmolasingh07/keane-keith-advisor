@@ -22,6 +22,15 @@ PARTS = ("answer", "how_we_know", "assumptions", "cannot_establish", "question_f
 _EXTRA = {}  # what-if and derived facts, so the source drawer can open them
 
 
+def configured_provider():
+    return "anthropic" if os.environ.get("LLM_PROVIDER", "").strip().lower() == "anthropic" else "gemini"
+
+
+def unavailable_label(reason, provider=None):
+    name = PROVIDERS[provider or configured_provider()][0]
+    return f"{name} unavailable: {reason}"
+
+
 # ---------------- tools (the only things the agent can touch) ----------------
 def search_facts(facts, query, limit=12):
     """Keyword search with synonyms (driver, biggest, revenue, owed, spend...) from agent.query."""
@@ -263,7 +272,7 @@ def plan(question, facts, flags, mode="owner"):
     return _unknown(facts, flags, mode)
 
 
-# ---------------- optional Claude planner with tools ----------------
+# ---------------- optional model planner with tools ----------------
 TOOLS = [
     {"name": "search_facts", "description": "Search the engine's computed facts by keywords. Returns id, label and value.",
      "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
@@ -582,11 +591,11 @@ def _export_fact(fact):
 
 
 def answer(question, mode="owner", facts=None, flags=None, use_llm=True):
-    """Return the five grounded parts, their evidence, and Claude status."""
+    """Return the five grounded parts, their evidence, and provider status."""
     facts = dict(facts if facts is not None else narrator.load_facts())
     flags = flags if flags is not None else narrator.load_flags()
     ledger = Ledger(facts)
-    provider = "gemini" if os.environ.get("LLM_PROVIDER", "").strip().lower() == "gemini" else "anthropic"
+    provider = configured_provider()
     provider_name = PROVIDERS[provider][0]
     default_model = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL) if provider == "gemini" else DEFAULT_MODEL
     model = os.environ.get("ASK_MODEL", default_model)
@@ -599,7 +608,7 @@ def answer(question, mode="owner", facts=None, flags=None, use_llm=True):
         args = (question, facts, flags, mode, ledger, model)
         result = _claude(*args) if provider == "anthropic" else _model_loop(provider, *args)
         if isinstance(result, dict):
-            # A legacy draft can be diagnosed but never rendered as a Claude answer.
+            # A legacy draft can be diagnosed but never rendered as a verified model answer.
             error = "invalid response fields"
             try:
                 rejected = _check(_fill(result, facts), facts)
@@ -630,7 +639,7 @@ def answer(question, mode="owner", facts=None, flags=None, use_llm=True):
     # The drawer's legacy IDs are process-wide; d1 etc. are only meaningful in this response.
     _EXTRA.update({i: f for i, f in calculations.items() if i.startswith(("q.", "whatif."))})
     label = (f"Answered by {provider_name} ({model}), {count} tool calls, all figures verified" if error is None
-             else f"{provider_name} unavailable: {error}")
+             else unavailable_label(error, provider))
     return {**filled, "question": question, "mode": mode, "source": source, "rejected": rejected,
             "facts": evidence, "ledger": calculations, "label": label, "tool_calls": count,
             "verified": True, "claude_error": error, "model": model, "provider": provider}
