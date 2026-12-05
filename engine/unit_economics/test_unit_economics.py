@@ -74,12 +74,29 @@ class UnitEconomicsTests(unittest.TestCase):
                 facts, flags = build(close)
                 facts = {fact["id"]: fact for fact in facts}
                 gap = next(flag for flag in flags if flag["key"] == "unit_economics.stripe_weight_gap")
-                self.assertEqual(gap["sources"], [ref])
+                self.assertIn(ref, gap["sources"])
                 fees = facts["unit_economics.stripe.fees"]
                 self.assertNotIn(ref, fees["sources"])
                 original = self.by_key["stripe.fees"]
                 self.assertEqual(set(fees["sources"]), set(original["sources"]) - {ref})
                 self.assertEqual(facts["unit_economics.market.margin"], self.by_key["market.margin"])
+
+    def test_stripe_dispute_fee_is_excluded_with_its_unweighed_charge(self):
+        close = copy(self.close)
+        charge_id = "txn_3TmLk010674"
+        charge, charge_ref = close.activity[charge_id]
+        _, dispute_ref = close.activity["txn_3TmLk010724"]
+        payout_ref = next(ref for payout in close.payouts for row, ref in payout["rows"]
+                          if row["balance_transaction_id"] == charge_id)
+        close.activity = {**close.activity, charge_id: ({**charge, "description": None}, charge_ref)}
+
+        facts, flags = build(close)
+        fees = next(fact for fact in facts if fact["id"] == "unit_economics.stripe.fees")
+        gap = next(flag for flag in flags if flag["key"] == "unit_economics.stripe_weight_gap")
+        self.assertEqual(fees["value"], D("0.69"))
+        self.assertEqual(set(fees["sources"]), set(self.by_key["stripe.fees"]["sources"])
+                         - {charge_ref, dispute_ref})
+        self.assertEqual(set(gap["sources"]), {charge_ref, payout_ref, dispute_ref})
 
     def test_outputs_keep_resolving_pack_refs(self):
         for output in self.facts + self.flags:

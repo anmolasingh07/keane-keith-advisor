@@ -13,6 +13,7 @@ D = Decimal
 PERIOD = "2026-09/2026-11"
 ROAST_LOSS = D("0.15")
 WEIGHT = re.compile(r"(?:(\d+)\s*[x×]\s*)?([\d.]+)\s*(kg|g)\b", re.I)
+STRIPE_ORDER = re.compile(r"\border\s*#([a-z0-9-]+)\b", re.I)
 GREEN_SUPPLIERS = ("altiplano_coffee_traders_", "bluebell_coffee_imports_", "meridian_green_coffee_")
 
 
@@ -100,29 +101,64 @@ def _stripe(close, flags):
     packs = Counter()
     refs = []
     missing = set()
+    linked_evidence = []
+    missing_orders = set()
+    included_orders = set()
+    unknown_order = False
+    activity = {ref: (ident, row) for ident, (row, ref) in close.activity.items()}
+    payout_rows = {row["balance_transaction_id"]: (row, ref)
+                   for payout in close.payouts for row, ref in payout["rows"]}
+
+    def order_for(ident, row):
+        match = STRIPE_ORDER.search(row.get("description") or "")
+        if match:
+            return match[1].upper(), []
+        payout_row, payout_ref = payout_rows.get(ident, ({}, None))
+        match = STRIPE_ORDER.search(payout_row.get("description") or "")
+        return (match[1].upper(), [payout_ref]) if match else (None, [])
+
     charges = {entry["refs"][0] for entry in close.entries[6]
                if entry["rule"].startswith("Zero-rated beans; Stripe activity date")}
-    for row, ref in close.activity.values():
+    for ref, (ident, row) in activity.items():
         if ref not in charges or row["reporting_category"] != "charge":
             continue
         counts = _packs(row.get("description") or "")
+        order, order_refs = order_for(ident, row)
         if not counts:
             missing.add(ref)
+            linked_evidence.extend(order_refs)
+            if order:
+                missing_orders.add(order)
+            else:
+                unknown_order = True
             continue
+        if order:
+            included_orders.add(order)
         packs.update(counts)
         refs.append(ref)
     fees = D(0)
     for entry in close.entries[7]:
-        if entry["label"].startswith("Stripe fee · ") and entry["refs"][0] not in missing:
-            fees += entry["amount"]
-            refs.append(entry["refs"][0])
+        ref = entry["refs"][0]
+        if not entry["label"].startswith("Stripe fee · ") or ref in missing:
+            continue
+        ident, row = activity[ref]
+        if missing and row["reporting_category"] in {"refund", "dispute"}:
+            order, order_refs = order_for(ident, row)
+            if not order or order in missing_orders or (unknown_order and order not in included_orders):
+                linked_evidence.extend([ref, *order_refs])
+                continue
+            refs.extend(order_refs)
+        fees += entry["amount"]
+        refs.append(ref)
     unreadable = []
     for issue in close.issues.values():
         if issue["title"] in {"Unreadable Stripe activity", "Payout rows missing from Stripe activity"}:
             unreadable.extend(issue["refs"])
     if missing or unreadable or not packs:
-        flags.append(_flag("stripe_weight_gap", "Stripe fee per kg incomplete", sorted(missing) + unreadable or refs,
-                           "Charges without usable weight and their fees are excluded. "
+        flags.append(_flag("stripe_weight_gap", "Stripe fee per kg incomplete",
+                           sorted(missing) + linked_evidence + unreadable or refs,
+                           "Charges without usable weight and their fees are excluded, along with linked "
+                           "adjustments and any adjustment fees that could not be separated from the exclusion. "
                            "Maya: can you supply the missing Stripe activity and ordered bag weights?"))
     if unreadable or not packs:
         return None
@@ -283,7 +319,8 @@ def build(close: Close) -> tuple[list[Fact], list[Flag]]:
                            "Maya: what payment platform, if any, processes wholesale sales?"))
     _channel_facts(facts, flags, "stripe", "Stripe", _stripe(close, flags), packaging, roasted, guide,
                    "Sum posted Stripe activity fees including adjustment fees, divided by gross ordered kg "
-                   "from charge descriptions; omit unweighed charges and their fees. "
+                   "from charge descriptions; omit unweighed charges, their fees and related or "
+                   "unattributable adjustments. "
                    "Refunds do not establish returned weight.")
     _channel_facts(facts, flags, "market", "Market beans (card only)", _market(close, flags),
                    packaging, roasted, guide,
