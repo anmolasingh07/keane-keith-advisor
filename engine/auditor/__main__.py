@@ -1,8 +1,10 @@
 import argparse
 import json
+import os
 import sys
 from decimal import Decimal
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from engine.base import ROOT
 
@@ -14,6 +16,18 @@ def _array(path):
     if not isinstance(result, list):
         raise ValueError(f"{path} must contain a JSON array")
     return result
+
+
+def _write_flags(path, flags):
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+            temporary = Path(file.name)
+            file.write(json.dumps(flags, indent=2) + "\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def main(argv=None):
@@ -31,7 +45,7 @@ def main(argv=None):
         previous = _array(flags_path) if flags_path.exists() else []
         others = [flag for flag in previous if not flag["key"].startswith(AUDIT_PREFIX)]
         # This CLI owns only auditor flags, not the fact input or other modules' flags.
-        flags_path.write_text(json.dumps(others + flags, indent=2) + "\n", encoding="utf-8")
+        _write_flags(flags_path, others + flags)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"Audit could not run: {error}", file=sys.stderr)
         return 2
