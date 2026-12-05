@@ -153,6 +153,8 @@ class ReconciliationTests(unittest.TestCase):
             (week / "till-3.csv").write_text(
                 "Transaction ID,Discounts,Net Sales,Item,Category,Time,Date\n"
                 "TP-overlap,£0,£60,Flat White,Hot Drinks,12:00,2026-11-29\n", encoding="utf-8")
+            (week / "till-4.csv").write_text(
+                header.rstrip("\n") + ",Tax\n" + full.rstrip("\n") + ",\n", encoding="utf-8")
 
             result = Close(data, "open")
             sale = next(row for row in result.entries[6] if row["label"].endswith("2026-11-29"))
@@ -161,6 +163,7 @@ class ReconciliationTests(unittest.TestCase):
             self.assertEqual(vat["amount"], D("15"))
             self.assertEqual(len(sale["refs"]), 2)
             self.assertTrue(any("discounts: £30" in result.records[ref][2] for ref in sale["refs"]))
+            self.assertNotIn("Conflicting duplicate", {item["title"] for item in result.issues.values()})
 
     def test_stripe_description_is_optional_for_activity_and_payout(self):
         with TemporaryDirectory() as tmp:

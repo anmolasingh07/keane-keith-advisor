@@ -103,6 +103,7 @@ class Close:
         payout_rows = {}
         truncated_payout_rows = []
         till_rows = {}
+        till_fields = {name for kind, rows in csv_files if kind == "till" for row, _ in rows for name in row}
         for kind, rows in csv_files:
             till_occurrences = defaultdict(int)
             for r, ref in rows:
@@ -123,9 +124,10 @@ class Close:
                             self.unique(self.activity, r["balance_transaction_id"], r, ref)
                     elif kind == "till":
                         ident = r["transaction_id"]
-                        key = frozenset((name, tuple(value) if name is None else value) for name, value in r.items())
+                        line = {name: r.get(name) or "" for name in till_fields}
+                        key = tuple(tuple(value) if name is None else value for name, value in line.items())
                         till_occurrences[key] += 1
-                        self.unique(till_rows, (key, till_occurrences[key]) if ident else ident, r, ref)
+                        self.unique(till_rows, (key, till_occurrences[key]) if ident else ident, line, ref)
                 except (KeyError, ValueError, ArithmeticError):
                     self.flag("Unreadable row", "This row was excluded. Check the date and amount fields.", [ref])
         incomplete_payouts = set()
