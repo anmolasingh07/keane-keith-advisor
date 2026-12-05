@@ -125,7 +125,7 @@ class Close:
                             self.unique(self.activity, r["balance_transaction_id"], r, ref)
                     elif kind == "till":
                         ident = r["transaction_id"]
-                        key = (ident, r.get("item"), r.get("time"))
+                        key = frozenset((name, tuple(value) if name is None else value) for name, value in r.items())
                         till_occurrences[key] += 1
                         self.unique(till_rows, (*key, till_occurrences[key]) if ident else ident, r, ref)
                 except (KeyError, ValueError, ArithmeticError):

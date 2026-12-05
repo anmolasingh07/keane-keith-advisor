@@ -120,6 +120,25 @@ class ReconciliationTests(unittest.TestCase):
             self.assertEqual(sale["amount"], D("100"))
             self.assertEqual(len(sale["refs"]), 2)
 
+    def test_tillpoint_deduplicates_reordered_overlapping_exports_by_line_content(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            shutil.copytree(DATA, data)
+            week = data / "this-week/larkhall"
+            header = "Date,Time,Category,Item,Net Sales,Discounts,Transaction ID\n"
+            full = "2026-11-29,12:00,Hot Drinks,Flat White,£60,£0,TP-overlap\n"
+            discounted = "2026-11-29,12:00,Hot Drinks,Flat White,£30,£30,TP-overlap\n"
+            (week / "till-1.csv").write_text(header + full, encoding="utf-8")
+            (week / "till-2.csv").write_text(header + discounted + full, encoding="utf-8")
+
+            result = Close(data, "open")
+            sale = next(row for row in result.entries[6] if row["label"].endswith("2026-11-29"))
+            vat = next(row for row in result.entries[1] if row["label"].endswith("2026-11-29"))
+            self.assertEqual(sale["amount"], D("75"))
+            self.assertEqual(vat["amount"], D("15"))
+            self.assertEqual(len(sale["refs"]), 2)
+            self.assertTrue(any("discounts: £30" in result.records[ref][2] for ref in sale["refs"]))
+
     def test_stripe_description_is_optional_for_activity_and_payout(self):
         with TemporaryDirectory() as tmp:
             data = Path(tmp) / "data"
