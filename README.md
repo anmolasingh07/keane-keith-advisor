@@ -1,4 +1,4 @@
-# Larkhall Advisor: Route Advise, client Larkhall Coffee Roasters.
+# Moses Advisor: Route Advise, client Larkhall Coffee Roasters.
 
 - **Explain why cash fell while sales grew.** Maya’s briefing follows profit to cash, with figures that open the records behind them.
 - **Test the Steamline deal.** Change price, volume or payment terms to see what happens to the 13-week cash forecast.
