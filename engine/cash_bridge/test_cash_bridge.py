@@ -24,6 +24,17 @@ class CashBridgeTests(unittest.TestCase):
         self.assertEqual(v("payments.green-coffee"), Decimal("-60940.93"))
         self.assertEqual(v("total.one-offs"), Decimal("-8132.17"))
 
+    def test_former_catch_all_is_split_into_named_payments(self):
+        expected = {
+            "accountancy": "-1824.00",
+            "bank-fees": "-25.50",
+            "cash-withdrawals": "-300.00",
+            "okonjo-transfer": "-400.00",
+        }
+        values = {key: self.by_id[f"cash_bridge.payments.{key}"]["value"] for key in expected}
+        self.assertEqual(values, {key: Decimal(amount) for key, amount in expected.items()})
+        self.assertEqual(sum(values.values()), Decimal("-2549.50"))
+
     def test_every_fact_cites_real_records(self):
         ids = [f["id"] for f in self.facts]
         self.assertEqual(len(ids), len(set(ids)))
