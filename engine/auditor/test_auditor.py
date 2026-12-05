@@ -231,6 +231,8 @@ class AuditorTests(unittest.TestCase):
                     flags = audit_facts([fact], data=data, records=records)
                     self.assertEqual(len(flags), 1)
                     self.assertIn(reason, flags[0]["detail"])
+            bank.write_text(header + "01/09/2026,HMRC VAT,   ,   \n")
+            self.assertEqual(audit_facts([fact], data=data, records=records), [])
 
     def test_unit_economics_reads_pressmark_and_order_weight_and_stripe_fee(self):
         path = "clients/larkhall/price-lists/Pressmark_Price_List_2026_H2.pdf"

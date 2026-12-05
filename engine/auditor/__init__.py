@@ -41,8 +41,8 @@ def _number(value):
 
 def _field(source, name):
     if name == "bank_amount":
-        return (_number(source.fields["credit_amount"] or 0)
-                - _number(source.fields["debit_amount"] or 0))
+        return (_number(str(source.fields["credit_amount"] or "").strip() or 0)
+                - _number(str(source.fields["debit_amount"] or "").strip() or 0))
     if name == "fx_fee":
         title = source.fields["transaction_description"]
         match = re.search(r"\bLESS £?([\d,]+(?:\.\d{2})?) FEE\b", title, re.I)
