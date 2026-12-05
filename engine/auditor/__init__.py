@@ -82,25 +82,47 @@ def _pennies(value, rounding=ROUND_HALF_UP):
 def _market_net(sources):
     card = hot_card = cash = Decimal(0)
     market_dates = set()
-    cash_dates = []
+    market_names = set()
+    clients = set()
+    cash_sources = []
     for source in sources:
         fields = source.fields
         if "net_sales" in fields:
             market_dates.add(_date(_field(source, "date")))
+            market_names.add(_field(source, "location"))
+            clients.add(source.path.parent.parent)
             gross = _number(_field(source, "net_sales"))
             card += gross
             if fields["category"] == "Hot Drinks":
                 hot_card += gross
             elif fields["category"] != "Coffee Beans":
                 raise ValueError("unexpected TillPoint category")
-        elif fields.get("transaction_description", "").upper().startswith("CASH DEPOSIT BRANCH MARKET"):
-            cash += _number(_field(source, "bank_amount"))
-            cash_dates.append(_date(_field(source, "transaction_date")))
         else:
-            cash += _number(_field(source, "C"))
-            cash_dates.append(_date(_field(source, "A")))
-    if len(market_dates) != 1 or len(cash_dates) > 1:
-        raise ValueError("market_net requires one day's TillPoint rows and at most one cash source")
+            cash_sources.append(source)
+    if len(market_dates) != 1 or len(market_names) != 1 or len(clients) != 1 or len(cash_sources) > 1:
+        raise ValueError("market_net requires one market and day's TillPoint rows and at most one cash source")
+    if cash_sources:
+        [source], [market_day], [market], [client] = cash_sources, market_dates, market_names, clients
+        if source.path.parent.parent != client:
+            raise ValueError("cash source belongs to a different market client")
+        description = source.fields.get("transaction_description", "").strip().upper()
+        if description == "CASH DEPOSIT BRANCH MARKET" and market == "Brixton Saturday Market":
+            calendar_path = client.parent.parent / "reference/bank-holidays.json"
+            events = json.loads(calendar_path.read_text(encoding="utf-8"))["england-and-wales"]["events"]
+            holidays = {_date(event["date"]) for event in events}
+            settlement = market_day + timedelta(days=1)
+            while settlement.weekday() >= 5 or settlement in holidays:
+                settlement += timedelta(days=1)
+            due = max(market_day + timedelta(days=3), settlement)
+            if _date(_field(source, "transaction_date")) != due:
+                raise ValueError("cash deposit date does not match the cited market day")
+            cash = _number(_field(source, "bank_amount"))
+        elif source.market_title.startswith(market + " "):
+            if _date(_field(source, "A")) != market_day:
+                raise ValueError("cash-tin date does not match the cited market day")
+            cash = _number(_field(source, "C"))
+        else:
+            raise ValueError("cash source does not identify the cited market")
     hot_cash = _pennies(cash * hot_card / card) if card else Decimal(0)
     return card + cash - _pennies((hot_card + hot_cash) / 6)
 
@@ -356,7 +378,7 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
         if not reasons:
             try:
                 verify(index)
-            except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, SyntaxError, RecursionError) as error:
+            except (KeyError, IndexError, TypeError, ValueError, OSError, ArithmeticError, SyntaxError, RecursionError) as error:
                 reasons.append(f"cannot recompute: {error}")
         if reasons:
             flags.append(_flag(fact_id, refs, reasons))

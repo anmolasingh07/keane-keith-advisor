@@ -75,6 +75,7 @@ class Source:
     path: Path
     fields: dict
     last_row: bool = False
+    market_title: str = ""
 
 
 class RawSources:
@@ -116,7 +117,8 @@ class RawSources:
                 values = self.sheet_rows(path, cell[1] if cell else None)
                 number = int(cell[2] if cell else row[1])
                 fields = {get_column_letter(i): value for i, value in enumerate(values[number - 1], 1)}
-                return Source(path, fields)
+                title = str(values[0][0]) if cell and cell[1] == "Market" else ""
+                return Source(path, fields, market_title=title)
         if suffix == ".pdf" and (match := re.fullmatch(r"page ([1-9]\d*)", locator)):
             text = PdfReader(path).pages[int(match[1]) - 1].extract_text()
             return Source(path, _pdf_fields(text))
