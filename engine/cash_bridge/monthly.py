@@ -172,6 +172,11 @@ def posted(close):
                     expression = f"pennies({expression} / {field_ref(refs[1], 'usd_per_gbp')})"
             elif Path(source_path).parent.name == "stripe":
                 expression = field_ref(refs[0], "gross" if box == 6 else "fee")
+            else:
+                operation = {1: "market_vat", 6: "market_net", 7: "market_fee"}[box]
+                inputs = (refs if box != 7 else
+                          [ref for ref in refs if Path(close.records[ref][0]).parent.name == "till"])
+                expression = f"{operation}({', '.join(f'@{ref}' for ref in inputs)})"
             ledger[month(when)][box, kind].add(entry["amount"], refs, expression)
             if box in (6, 7) and kind in ("green", "sales-invoices"):
                 vat_value = vat.get(refs[0], ZERO)
@@ -272,22 +277,25 @@ def build_bridge(close: Close | None = None) -> Bridge:
                 continue
             fee_match = FX_FEE.search(title)
             fee = money(fee_match[1]) if fee_match else ZERO
+            settlement_expression = bank_amount
             if fee_match:
-                transfer_fees.add(-fee, [ref])
+                fee_expression = field_ref(ref, "fx_fee")
+                transfer_fees.add(-fee, [ref], f"-{fee_expression}")
+                settlement_expression = f"{bank_amount} + {fee_expression}"
             match = (SALES_INVOICE if category == "customer_receipts" else GREEN_BILL).search(title)
             if match and match[0] in invoices:
                 booked, refs, booked_expression = invoices[match[0]]
                 if FX_DOCUMENT.search(snapshot.records[refs[0]][2]):
                     if amount < 0:
                         booked, booked_expression = -booked, f"-({booked_expression})"
-                    fx.add(amount + fee - booked, [*refs, ref])
+                    fx.add(amount + fee - booked, [*refs, ref], f"{settlement_expression} - ({booked_expression})")
                     categories[category].add(booked, [ref, *refs], booked_expression)
                     continue
                 elif category == "green_suppliers" and -amount != booked:
                     flag(f"bill:{ref}", f"{match[0]} bank payment differs from the bill",
                          f"Fiona: why does the bill total £{booked:,.2f} but the bank debit is £{-amount:,.2f}?",
                          [*refs, ref])
-            categories[category].add(amount + fee, [ref], None if fee else bank_amount)
+            categories[category].add(amount + fee, [ref], settlement_expression)
 
         classified = sum((amount for _, amount, _, _ in lines), ZERO)
         fact("bank_line_sum", "Net of classified bank lines", classified, bank_refs,
@@ -314,11 +322,12 @@ def build_bridge(close: Close | None = None) -> Bridge:
         vat_in = [total for (box, _), total in posted_month.items() if box == 4]
         profit = Total()
         for total in net_sales:
-            profit.add(total.value, total.refs)
+            profit.add(total.value, total.refs, total.expression)
         for total in [*net_costs, wages]:
-            profit.add(-total.value, total.refs)
+            expression = f"-({total.expression})" if total.expression else None
+            profit.add(-total.value, total.refs, expression)
         direct = categories["direct_expenses"]
-        profit.add(direct.value, direct.refs)
+        profit.add(direct.value, direct.refs, direct.expression)
 
         def line(key, label, method, *, plus=(), minus=()):
             value = sum((total.value for total in plus), ZERO) - sum((total.value for total in minus), ZERO)
@@ -354,8 +363,8 @@ def build_bridge(close: Close | None = None) -> Bridge:
             line("vat_accrual", "VAT accrued on evidenced trading",
                  "Evidenced output VAT less evidenced input VAT; converts net trading amounts to gross.",
                  plus=vat_out, minus=vat_in),
-            line("vat_paid", "VAT paid to HMRC", "Signed HMRC VAT bank movements; excludes PAYE and NIC.",
-                 plus=(categories["vat_paid"],)),
+            fact("vat_paid", "VAT paid to HMRC", categories["vat_paid"].value,
+                 categories["vat_paid"].refs or bank_refs, "bank.vat_paid"),
             line("green_coffee", "Green coffee supplier timing",
                  "Gross supported green coffee bills less green supplier payments at booked GBP for matched "
                  "USD bills. Excludes FX, bank fees and stock valuation.",
@@ -390,11 +399,12 @@ def build_bridge(close: Close | None = None) -> Bridge:
         paid = categories["loan_payment"]
         if loan and -paid.value == loan.payment:
             refs = [*paid.refs, loan.ref]
+            inputs = ", ".join(f"@{ref}" for ref in refs)
             components.extend([
                 fact("loan_interest", "Loan interest paid", -loan.interest, refs,
-                     "Alderway schedule interest for the month, after matching total payment to the bank."),
+                     calc_method(f'loan_interest("{period}", {inputs})', refs, "Bank-matched Alderway interest.")),
                 fact("loan_capital", "Loan capital repaid", -loan.capital, refs,
-                     "Alderway schedule principal for the month, after matching total payment to the bank."),
+                     calc_method(f'loan_capital("{period}", {inputs})', refs, "Bank-matched Alderway principal.")),
             ])
         else:
             flag("loan", "Loan principal and interest could not be split",
@@ -402,7 +412,7 @@ def build_bridge(close: Close | None = None) -> Bridge:
 
         green_refs = posted_month[7, "green"].refs or bank_refs
         fact("stock", "Stock movement", "Not quantified", green_refs,
-             "Purchase bills support green coffee purchases, not opening and closing stock or consumption.",
+             "assumption: r1.stock_movement # Not quantified; purchases do not declare stock movement.",
              unit="status")
         flag("stock", "Stock evidence needed to finalise operating profit",
              "Fiona: what were the opening and closing inventory values for the month?", green_refs)
