@@ -2,7 +2,7 @@
 
 Use `load_close("open")` for September–November 2026 and `load_close("worked")` for June–August 2026. Both read the unpacked Larkhall pack from `data/` by default. The loader shares one `Close` per resolved pack path and period in each process. Treat it as read-only and use a fresh process to read new files.
 
-The [root contract](../CONTRACT.md) defines when to use ingest records. Facts and Flags use the same `Close.records` source references; the JSON field is named `sources` on Facts and `refs` on Flags to match `Close.issues`.
+The [root contract](../CONTRACT.md) defines when to use ingest records. Both Facts and Flags cite `Close.records` keys in `sources`.
 
 ## Facts
 
@@ -14,7 +14,7 @@ The [root contract](../CONTRACT.md) defines when to use ingest records. Facts an
 
 ## Flags
 
-`Flag`: `{key, title, detail, refs, priority, decision}`. These are the same fields as `Close.issues`; `refs` are keys in `Close.records`. New flags begin with `decision: "pending"`. Use `detail` to explain the evidence and, when asking for review, name Fiona or Maya and state one question.
+`Flag`: `{key, title, detail, sources, priority, decision}`. Use `flag_from_issue(issue)` to convert an existing `Close.issues` entry to a Flag without modifying the original issue. New flags begin with `decision: "pending"`. Use `detail` to explain the evidence and, when asking for review, name Fiona or Maya and state one question.
 
 ## Writing outputs
 

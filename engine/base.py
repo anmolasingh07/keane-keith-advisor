@@ -27,9 +27,14 @@ class Flag(TypedDict):
     key: str
     title: str
     detail: str
-    refs: list[str]
+    sources: list[str]
     priority: str
     decision: str
+
+
+def flag_from_issue(issue: dict) -> Flag:
+    return Flag(key=issue["key"], title=issue["title"], detail=issue["detail"],
+                sources=list(issue["refs"]), priority=issue["priority"], decision=issue["decision"])
 
 
 @cache

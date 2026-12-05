@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from engine.base import Fact, Flag, load_close, write_outputs
+from engine.base import Fact, flag_from_issue, load_close, write_outputs
 
 
 class BaseTests(unittest.TestCase):
@@ -22,8 +22,11 @@ class BaseTests(unittest.TestCase):
         row = draft.entries[1][0]
         fact = Fact(id="test.output-vat", label=row["label"], period="2026-09/2026-11",
                     value=row["amount"], unit="GBP", sources=row["refs"], method=row["rule"])
-        flag: Flag = next(iter(draft.issues.values()))
-        self.assertTrue(all(ref in draft.records for ref in fact["sources"] + flag["refs"]))
+        issue = next(iter(draft.issues.values()))
+        flag = flag_from_issue(issue)
+        expected = dict(issue)
+        expected["sources"] = expected.pop("refs")
+        self.assertTrue(all(ref in draft.records for ref in fact["sources"] + flag["sources"]))
 
         with TemporaryDirectory() as directory:
             out = Path(directory) / "out"
@@ -31,7 +34,7 @@ class BaseTests(unittest.TestCase):
             facts = out / "facts.json"
             flags = out / "flags.json"
             self.assertEqual(json.loads(facts.read_text(), parse_float=Decimal), [fact])
-            self.assertEqual(json.loads(flags.read_text()), [flag])
+            self.assertEqual(json.loads(flags.read_text()), [expected])
             write_outputs([], [], out=out)
             self.assertEqual(json.loads(facts.read_text()), [])
             self.assertEqual(json.loads(flags.read_text()), [])
