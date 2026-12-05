@@ -183,6 +183,33 @@ class LarkhallPNLTest(unittest.TestCase):
                 self.assertTrue(method.startswith("calc: "), method)
                 self.assertIn(field, method)
 
+    def test_quarter_revenue_share_and_change_by_channel(self):
+        months = ("2026-09", "2026-10", "2026-11")
+        total = self.facts["pnl.quarter.revenue.total"]
+        self.assertEqual(total["value"], Decimal("111290.81"))
+        self.assertEqual(self.facts["pnl.quarter.revenue.wholesale"]["value"], Decimal("63893.00"))
+        self.assertEqual(self.facts["pnl.quarter.share.wholesale"]["value"], Decimal("57.41"))
+        for channel in ("wholesale", "stripe", "market", "export", "total"):
+            with self.subTest(channel=channel):
+                monthly = [self.facts[f"pnl.{month}.revenue.{channel}"] for month in months]
+                quarter = self.facts[f"pnl.quarter.revenue.{channel}"]
+                self.assertEqual(quarter["period"], "2026-09/2026-11")
+                self.assertEqual(quarter["unit"], "GBP")
+                self.assertEqual(quarter["value"], sum(fact["value"] for fact in monthly))
+                self.assertEqual(set(quarter["sources"]), {ref for fact in monthly for ref in fact["sources"]})
+                change = self.facts[f"pnl.quarter.change.{channel}"]
+                self.assertEqual(change["value"], monthly[-1]["value"] - monthly[0]["value"])
+                self.assertEqual(set(change["sources"]), set(monthly[0]["sources"]) | set(monthly[-1]["sources"]))
+                growth = self.facts[f"pnl.quarter.growth.{channel}"]
+                self.assertEqual(growth["unit"], "percent")
+                self.assertEqual(growth["value"],
+                                 (change["value"] / monthly[0]["value"] * 100).quantize(Decimal("0.01")))
+        shares = [self.facts[f"pnl.quarter.share.{channel}"] for channel in ("wholesale", "stripe", "market", "export")]
+        self.assertLessEqual(abs(sum(share["value"] for share in shares) - 100), Decimal("0.02"))
+        for share in shares:
+            self.assertEqual(set(share["sources"]), set(total["sources"]))
+            self.assertTrue(share["method"].startswith("calc: pennies(fact("), share["method"])
+
     def test_engine_runner_discovers_pnl(self):
         self.assertIs(run, build)
         producers = tuple(producer for producer in runner.PRODUCERS if producer[0] == "pnl")
