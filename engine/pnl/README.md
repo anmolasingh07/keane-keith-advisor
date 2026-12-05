@@ -16,6 +16,20 @@ Channel revenue after directly traced costs is not a fully costed channel margin
 | October | £35,798.27 | £35,635.55 | £162.72 |
 | November | £40,558.31 | £27,092.22 | £13,466.09 |
 
+Quarter facts (`period` `2026-09/2026-11`) build on the monthly facts and cite
+the union of their sources:
+
+| Fact id | Value |
+| --- | --- |
+| `pnl.quarter.revenue.<channel>` | Sep + Oct + Nov revenue (GBP), for `wholesale`, `stripe`, `market`, `export` and `total` |
+| `pnl.quarter.share.<channel>` | Channel quarter revenue as a percentage of the quarter total (`percent`, 2dp) |
+| `pnl.quarter.change.<channel>` | November revenue minus September revenue (GBP) |
+| `pnl.quarter.growth.<channel>` | That change as a percentage of September revenue (`percent`, 2dp) |
+
+Wholesale is £63,893.00, 57.41% of £111,290.81. Methods use the auditor's
+`fact("…")` lookup, so facts that depend on market revenue (market, total and
+every share) inherit its auditor flag.
+
 Realized green-coffee FX is recognized on settlement, excluding separately
 posted fees. September settlements use the August bills from the worked close.
 For September FX, total cost and provisional result, the Fact method identifies
