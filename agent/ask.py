@@ -316,8 +316,10 @@ def _claude(question, facts, flags, mode):
 
 
 # ---------------- fill, validate, answer ----------------
-def _fill(parts, facts):
+def _fill(parts, facts, ledger=None):
     """Fill {fact:id} placeholders. Raises KeyError on an unknown id. Collects cited ids per part."""
+    if ledger is not None:
+        facts = {**facts, **{row["id"]: ledger.get(row["id"]) for row in ledger.to_list()}}
     out = {}
     for name in PARTS:
         items = parts.get(name)
@@ -334,10 +336,10 @@ def _fill(parts, facts):
     return out
 
 
-def _check(filled, facts):
+def _check(filled, facts, ledger=None):
     texts = [filled["answer"]["text"], filled["question_for_fiona"]["text"]] + [
         i["text"] for n in ("how_we_know", "assumptions", "cannot_establish") for i in filled[n]]
-    return [bad for t in texts for bad in narrator.validate(t, facts)]
+    return [bad for t in texts for bad in narrator.validate(t, facts, ledger)]
 
 
 def answer(question, mode="owner", facts=None, flags=None, use_llm=True):
