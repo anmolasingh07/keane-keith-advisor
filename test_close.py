@@ -66,6 +66,7 @@ class ReconciliationTests(unittest.TestCase):
             week = data / "this-week/larkhall"
             with (week / "new layout.csv").open("w") as output:
                 output.write("Mystery,Column\n123,456\n")
+            (week / "unreadable.txt").write_bytes(b"\xff\xfe")
             with (week / "merchant December.csv").open("w", newline="") as output:
                 writer = csv.writer(output)
                 writer.writerow(("Automatic Payout ID", "Automatic Payout Effective At", "Balance Transaction Id",
@@ -78,6 +79,9 @@ class ReconciliationTests(unittest.TestCase):
             self.assertEqual(payout["net"], D("41"))
             titles = {item["title"] for item in result.issues.values()}
             self.assertTrue({"Unknown CSV layout", "Unmatched Stripe payout", "Unparsed attachment"} <= titles)
+            unreadable = next(item for item in result.issues.values() if item["title"] == "Unreadable incoming file")
+            self.assertIn((unreadable["refs"][0], "Unreadable"), result.intake)
+            self.assertTrue(result.records[unreadable["refs"][0]][0].endswith("unreadable.txt"))
             missing = next(item for item in result.issues.values()
                            if item["title"] == "Payout rows missing from Stripe activity" and "po_test:" in item["detail"])
             self.assertEqual(missing["refs"], [payout["rows"][0][1]])

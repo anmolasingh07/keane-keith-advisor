@@ -242,7 +242,9 @@ class Close:
                 self.intake.append((ref, "Manual evidence review"))
                 self.flag("Unparsed attachment", "Check this media manually; no amount or VAT was inferred.", [ref])
         except (OSError, ValueError, LookupError):
-            self.flag("Unreadable incoming file", "No information from this file was used.", [self.source(path)])
+            ref = self.source(path)
+            self.intake.append((ref, "Unreadable"))
+            self.flag("Unreadable incoming file", "No information from this file was used.", [ref])
 
     def review_mail(self, mail, ref):
         sender = str(mail["From"])
