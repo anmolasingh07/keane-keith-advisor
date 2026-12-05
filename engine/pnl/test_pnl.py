@@ -132,6 +132,25 @@ class LarkhallPNLTest(unittest.TestCase):
                     self.assertTrue(any(file.endswith(f"{invoice}.pdf") for file, _, _ in evidence))
                     self.assertTrue(any(invoice in text for text in bank))
 
+    def test_september_facts_explicitly_locate_worked_close_sources(self):
+        worked = load_close("worked", data=self.close.data)
+        opening_sources = set(self.facts["pnl.2026-09.cost.fx"]["sources"]) - self.close.records.keys()
+        self.assertEqual({worked.records[ref][0].split("/")[-1] for ref in opening_sources}, {
+            "altiplano_coffee_traders_ACT-2026-0818.pdf",
+            "meridian_green_coffee_MGC-2026-0815.pdf",
+        })
+        for fact in self.facts.values():
+            with self.subTest(fact=fact["id"]):
+                non_open_refs = set(fact["sources"]) - self.close.records.keys()
+                if non_open_refs:
+                    self.assertEqual(non_open_refs, opening_sources)
+                    self.assertIn("Close(data, 'worked')", fact["method"])
+                    self.assertIn("Close(data, 'open')", fact["method"])
+                else:
+                    self.assertNotIn("Close(data, 'worked')", fact["method"])
+        for name in ("cost.total", "result"):
+            self.assertLessEqual(opening_sources, set(self.facts[f"pnl.2026-09.{name}"]["sources"]))
+
     def test_supplies_online_packaging_receipts_are_not_other_costs(self):
         expected = {
             "2026-09": ("1366.00", "3420.22", ("CD-0113",)),

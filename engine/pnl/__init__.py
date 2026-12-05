@@ -184,8 +184,11 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
     settlements = {ref: (_period(when), -amount) for when, _, amount, ref in close.bank
                    if close.start <= when <= close.end and amount < 0}
     fx = list(_settled_fx(close, settlements))
+    worked_only_refs = set()
     if (close.data / "worked-examples/larkhall/bank").is_dir():
-        fx.extend(_settled_fx(load_close("worked", data=close.data), settlements))
+        worked_fx = list(_settled_fx(load_close("worked", data=close.data), settlements))
+        worked_only_refs.update(ref for _, row in worked_fx for ref in row.refs if ref not in close.records)
+        fx.extend(worked_fx)
     for month, row in fx:
         costs[month, "fx"].append(row)
 
@@ -240,6 +243,9 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
              deducted: list[Row] | None = None) -> None:
         deducted = deducted if deducted is not None else []
         refs = _refs(rows + deducted)
+        if worked_only_refs.intersection(refs):
+            explanation += (" Opening invoice page refs resolve in Close(data, 'worked'); the rate, settlement "
+                            "and current-quarter refs resolve in Close(data, 'open').")
         facts.append(Fact(id=f"pnl.{month}.{key}", label=label, period=month, value=_sum(rows) - _sum(deducted),
                           unit="GBP", sources=refs, method=_method(rows, deducted, refs, explanation)))
 

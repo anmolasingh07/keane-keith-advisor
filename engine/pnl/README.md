@@ -18,6 +18,9 @@ Channel revenue after directly traced costs is not a fully costed channel margin
 
 Realized green-coffee FX is recognized on settlement, excluding separately
 posted fees. September settlements use the August bills from the worked close.
+For September FX, total cost and provisional result, the Fact method identifies
+worked-close invoice refs and open-close settlement refs. Resolve them against
+both `Close.records` indexes, as the auditor does.
 Supplies Online receipts for packing tape, dispatch labels and mailer boxes
 are classified as packaging; the reclassification does not change total costs.
 
