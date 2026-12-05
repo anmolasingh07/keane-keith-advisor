@@ -20,9 +20,11 @@ days. Each named assumption is also emitted as a source-cited Fact. The
 minimum is the lowest **daily close**, not an intraday balance or the lowest
 weekly close.
 
-Extra working capital measures the increase in external funding needed
-versus baseline, not the amount by which Steamline reduces cash when cash
-remains positive. Peak cash draw reports that reduction separately.
+Each case reports the funding needed to keep its lowest daily close above
+the minimum cash buffer. The default buffer is one month's rent, loan
+repayment and net payroll from the November bank file. Override it with
+`Drivers(cash_buffer=...)` or `run(close, cash_buffer=...)`. Peak cash draw
+reports the reduction in cash versus baseline separately.
 Break-even is the minimum direct-cost price per kg before VAT, not a price
 that prevents a cash shortfall before the first payment or accounts for
 unmodeled capacity costs.
