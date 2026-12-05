@@ -96,6 +96,12 @@ EQUIPMENT_ASSET = re.compile(r"\bIndustrial Bulk Grinder\s*\(Serial\b", re.I)
 SUPPLIERS = ("VOLT & CO", "STOCKWELL ARCHES", "HARBOURSIDE INS", "BREWLINE EQUIPMENT",
              "KEANE & KEITH", "SOUTHBANK ROASTER", "MERTON HYGIENE", "PRESSMARK PACKAGING",
              "DASHLINE COURIERS", "NORTHFOLD LABELS")
+BANK_REVIEW_LINES = (
+    ("london_direct_card", "London Direct Online debit card payment",
+     "Fiona: can Maya identify the London Direct Online purchase and provide its receipt?"),
+    ("okonjo_transfer", "D Okonjo transfer (purpose unconfirmed)",
+     "Fiona: what was the D Okonjo transfer for, and is there supporting evidence?"),
+)
 
 
 def classify(description, amount):
@@ -122,7 +128,11 @@ def classify(description, amount):
             return "direct_expenses"
         if title.startswith("THAMESIDE CARD SERVICES"):
             return "card_settlement"
-        if title.startswith("CARD ") and "LONDON DIRECT ONLINE" not in title:
+        if title == "D OKONJO REF THANKS":
+            return "okonjo_transfer"
+        if title.startswith("CARD "):
+            if title.endswith(" LONDON DIRECT ONLINE"):
+                return "london_direct_card"
             return "debit_card"
         if title.startswith("CASH WITHDRAWAL"):
             return "cash_withdrawal"
@@ -247,6 +257,8 @@ def build_bridge(close: Close | None = None) -> Bridge:
                   and "BRIXTON" in title and amount == Decimal("-300")):
                 category = "market_float"
                 supporting_refs.append(close.float_evidence)
+            if category == "london_direct_card" and (note := close.notes.get("london-direct")):
+                supporting_refs.append(note)
             fact(f"bank:{ref}", f"{category.replace('_', ' ').capitalize()} · {title}", amount, supporting_refs,
                  f"calc: r1.bank_amount # Signed bank movement classified as {category}.")
             if running + amount != balance:
@@ -368,6 +380,12 @@ def build_bridge(close: Close | None = None) -> Bridge:
             components.append(line("market_float", "Transfer from bank to market float",
                                    "Cash withdrawal linked by Maya's transcript to stall change, not an expense.",
                                    plus=(categories["market_float"],)))
+        for key, label, question in BANK_REVIEW_LINES:
+            total = categories[key]
+            if total.refs:
+                components.append(line(key, label, "Signed bank debit; no expense or VAT treatment inferred.",
+                                       plus=(total,)))
+                flag(key, f"{label} needs review", question, total.refs)
         loan = schedule.get(period)
         paid = categories["loan_payment"]
         if loan and -paid.value == loan.payment:
@@ -402,7 +420,8 @@ def build_bridge(close: Close | None = None) -> Bridge:
         else:
             refs = [ref for row in facts if row["period"] == period for ref in row["sources"]]
             method = "Bank change less all quantified bridge lines; not allocated to profit or working capital."
-        fact("unexplained", "Unexplained / unmodelled cash movement", unexplained, refs, method)
+        if unexplained:
+            fact("unexplained", "Unexplained / unmodelled cash movement", unexplained, refs, method)
         if unexplained or categories["unidentified"].refs or categories["cash_withdrawal"].refs:
             flag("unexplained", "Unexplained / unmodelled cash movement",
                  f"Fiona: what accounts for the remaining net movement ({unexplained:,.2f} GBP)?",
