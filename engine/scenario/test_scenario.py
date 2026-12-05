@@ -116,6 +116,12 @@ class ScenarioPackTest(unittest.TestCase):
         self.assertEqual(values["assumption.volume"], D(1400))
         self.assertEqual(values["assumption.customer_terms"], 60)
         self.assertEqual(values["assumption.green_terms"], 30)
+        self.assertEqual(values["assumption.bag_price"], D(".214"))
+        self.assertEqual(values["assumption.bag_price_guide"], D("182"))
+        guide = self.by_id["assumption.bag_price_guide"]
+        self.assertEqual(guide["unit"], "GBP/1000 bags")
+        self.assertEqual(self.close.records[guide["sources"][0]][:2],
+                         ("clients/larkhall/price-lists/Pressmark_Price_List_2026_H2.pdf", "page 1"))
         self.assertEqual(values["first_receipt_date"], "2027-03-12")
         self.assertGreater(values["upfront_spend"], values["steamline.peak_cash_draw"])
         for week in range(1, 14):

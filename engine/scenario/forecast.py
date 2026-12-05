@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_CEILING
 
+from pypdf import PdfReader
+
 from close import Close, day, money, pennies
 from engine.base import Fact
 
@@ -254,22 +256,22 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
         "clipped to month end. Dates use the pack bank-holiday calendar "
         "where a business-day rule applies. No separate debtor, VAT refund, or other balance-sheet recovery "
         "is added; the forecast is an illustrative run rate rather than a reconciled forward ledger.")
-    add("assumption.launch", "Steamline first weekly delivery", launch.isoformat(), "date", [offer_ref],
-        "Use the date in the buyer's email, in the first applicable year.")
+    add("assumption.launch", "Steamline first weekly delivery", launch.isoformat(), "date", [offer_ref, rate_ref],
+        "calc: next_annual(r1.offer_launch, r2.start_date) # First applicable year from the forecast start month.")
     add("assumption.volume", "Steamline monthly volume", kg, "kg/month", [offer_ref],
-        "Buyer email" if drivers.kg_per_month is None else "Scenario input overrides the buyer email.")
+        "calc: r1.offer_kg" if drivers.kg_per_month is None else "Scenario input overrides the buyer email.")
     add("assumption.price", "Steamline modeled price", drivers.price_per_kg, "GBP/kg", [offer_ref],
         "Scenario input, held fixed and treated as net of VAT; the cited email asks for a quote, not a price.")
     add("assumption.customer_terms", "Steamline payment terms from invoice", terms, "days", [offer_ref],
-        "Calendar days from invoice per buyer email." if drivers.payment_days is None
+        "calc: r1.offer_terms # Calendar days from invoice per buyer email." if drivers.payment_days is None
         else "Scenario input overrides the buyer email; calendar days from invoice.")
     add("assumption.delivery", "Weekly delivery and invoice cadence", "Weekly, invoice and buy at delivery", "text",
         [offer_ref, green_ref, pack_ref], "Model assumption: invoice and buy inputs on delivery day; divide "
         "monthly kg across all occurrences of the delivery weekday; skip dates before launch without catch-up.")
     add("assumption.green_price", "Meridian green coffee price proxy", green_price, "USD/kg", [green_ref],
-        "Use the latest Meridian invoice unit price as a proxy; the Steamline blend has no evidenced sourcing mix.")
+        "calc: r1.green_price # Meridian unit price as a proxy; the blend's sourcing mix is unconfirmed.")
     add("assumption.green_terms", "Green coffee payment delay", green_terms, "days", [green_ref],
-        "Meridian invoice due date less invoice date; model calendar days from purchase without lead time.")
+        "calc: days_between(r1.due_date, r1.date) # Calendar days from purchase without lead time.")
     add("assumption.fx", "Projected exchange rate", rate, "USD/GBP", [rate_ref],
         "calc: r1.usd_per_gbp # Hold latest as-of forecast-start HMRC rate flat, not a bank FX quote.")
     add("assumption.roast_loss", "Roast weight loss", drivers.roast_loss, "fraction", [green_ref, offer_ref],
@@ -277,9 +279,18 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
     add("assumption.bank_fee", "USD transfer fee per weekly green purchase", fee_amount, "GBP",
         [fee_ref], "calc: -r1.bank_amount # Assume November Meridian fee repeats on each modeled payment.")
     add("assumption.bag_price", "1 kg packaging cost before VAT", bag_cost, "GBP/bag", [pack_ref],
-        "Use the later October 1 kg bag invoice unit price, not the earlier H2 guide; assume one bag per roasted kg.")
+        "calc: r1.bag_price / r1.bag_size # Use the October invoice and assume one bag per roasted kg.")
+    guide_path = close.root / "price-lists/Pressmark_Price_List_2026_H2.pdf"
+    guide_page = PdfReader(guide_path).pages[0].extract_text()
+    guide_size, guide_price = re.search(r"^PM-1KG-VLV\s*\n[^\n]+per ([\d,]+)\)\s*\n\s*£([\d,.]+)",
+                                       guide_page, re.M).groups()
+    guide_ref = close.source(guide_path, "page 1", guide_page)
+    add("assumption.bag_price_guide", "Pressmark H2 guide price (alternative only)",
+        money(guide_price) / money(guide_size) * money(pack_size), f"GBP/{money(pack_size):.0f} bags",
+        [guide_ref, pack_ref],
+        'calc: pressmark(r1, "PM-1KG-VLV") * r2.bag_size # H2 guide, expressed at the invoice pack size; not used.')
     add("assumption.bag_terms", "Packaging payment delay", pack_terms, "days", [pack_ref],
-        "Assume the observed October bag-invoice due date less invoice date repeats in calendar days.")
+        "calc: days_between(r1.due_date, r1.date) # Assume the October invoice delay repeats.")
     add("assumption.bag_vat", "Packaging VAT", vat_fraction, "fraction", [pack_ref],
         "calc: r1.vat / r1.net # Include VAT in cash paid but not in the ex-VAT break-even price.")
     add("assumption.exclusions", "Incremental cost scope", "Green, transfer fee and 1 kg bags only", "text",
@@ -317,8 +328,10 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
             volume += batch
         shipment += 7 * DAY
 
-    add("first_receipt_date", "First Steamline customer receipt", first_receipt.isoformat(), "date", [offer_ref],
-        "First delivery and invoice date plus scenario payment days; it may be after the forecast ends.")
+    add("first_receipt_date", "First Steamline customer receipt", first_receipt.isoformat(), "date",
+        [offer_ref, rate_ref],
+        'calc: add_days(fact("scenario.assumption.launch"), fact("scenario.assumption.customer_terms")) '
+        "# A receipt may fall after the forecast ends.")
     upfront = [f for f in incremental if f.date < first_receipt and f.amount < 0]
     add("upfront_spend", "Steamline cash paid before first receipt", -sum((f.amount for f in upfront), D(0)),
         "GBP", [offer_ref, *[s for f in upfront for s in f.sources]],

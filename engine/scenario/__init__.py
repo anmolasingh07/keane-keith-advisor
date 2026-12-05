@@ -28,7 +28,8 @@ def run(close=None, *, cash_buffer=None):
     facts = build_facts(close, Drivers(price_per_kg=money(guide.removesuffix("/kg")), cash_buffer=cash_buffer))
     price = next(fact for fact in facts if fact["id"] == "scenario.assumption.price")
     price["sources"].extend(refs)
-    price["method"] = "Use the workbook's wholesale price guide as an illustrative input, not a Steamline quote."
+    guide_column = get_column_letter(header[2] + 1)
+    price["method"] = f"calc: price_kg(r2.{guide_column}) # Workbook price guide, not a Steamline quote."
     column = get_column_letter(header[1] + 1)
     facts.append(Fact(
         id="scenario.cafes.kg_per_month", label="Total usual monthly café volume", period=close.end.isoformat(),
