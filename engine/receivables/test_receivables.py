@@ -62,6 +62,18 @@ class ReceivablesTests(unittest.TestCase):
                     self.assertTrue(fact["method"].startswith("calc: "))
                     ast.parse(fact["method"].removeprefix("calc: "), mode="eval")
 
+    def test_days_outstanding_method_references_the_oldest_open_invoice(self):
+        age_facts = [fact for fact in self.facts if fact["unit"] == "days"]
+        self.assertEqual(len(age_facts), 14)
+        for fact in age_facts:
+            with self.subTest(fact=fact["id"]):
+                self.assertRegex(fact["method"], r"^days: 2026-11-30 - r[1-9][0-9]*\.date$")
+        corner = self.fact("corner_cup", "days-outstanding")
+        self.assertEqual(corner["method"], "days: 2026-11-30 - r3.date")
+        file, locator, _ = self.records[corner["sources"][2]]
+        self.assertTrue(file.endswith("sales-invoices/LCR-1205.pdf"))
+        self.assertEqual(locator, "page 1")
+
     def test_terms_come_from_workbook_and_due_today_is_not_overdue(self):
         close = copy(self.close)
         close.workbook = dict(self.close.workbook)

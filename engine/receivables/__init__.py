@@ -135,10 +135,12 @@ def build_receivables(close: Close | None = None) -> tuple[list[Fact], list[Flag
         received = sum(applied.values(), ZERO)
         outstanding = sum((invoice.outstanding for invoice in unpaid), ZERO)
         overdue_amount = sum((invoice.outstanding for invoice in overdue), ZERO)
-        oldest = max(((close.end - invoice.issued).days for invoice in unpaid), default=0)
+        oldest = min(unpaid, key=lambda invoice: invoice.issued, default=None)
         invoice_refs = [invoice.source for invoice in rows]
         refs = [terms_ref, *invoice_refs, *applied]
         positions = {ref: index for index, ref in enumerate(refs, 1)}
+        age = (close.end - oldest.issued).days if oldest else 0
+        age_method = f"days: {cutoff} - r{positions[oldest.source]}.date" if oldest else "No open invoice."
         full_receipts = all(amount == bank_amounts[ref] for ref, amount in applied.items())
         invoice_method = f"calc: sum(gross) # {cohort}" if rows else f"{cohort} No cafe invoices."
         receipt_method = f"{cohort} Sum applied GBP credits.{allocation}"
@@ -163,8 +165,7 @@ def build_receivables(close: Close | None = None) -> tuple[list[Fact], list[Flag
             ("invoiced", "gross invoiced", invoiced, "GBP", invoice_refs or [terms_ref], invoice_method),
             ("received", "receipts applied", received, "GBP", refs, receipt_method),
             ("outstanding", "outstanding", outstanding, "GBP", refs, balance_method),
-            ("days-outstanding", "age of oldest open invoice", oldest, "days", refs,
-             f"{cohort} Days from oldest positive-balance invoice date to cutoff; zero if none.{allocation}"),
+            ("days-outstanding", "age of oldest open invoice", age, "days", refs, age_method),
             ("overdue", "overdue", overdue_amount, "GBP", refs, overdue_method),
         ):
             facts.append(Fact(id=f"{key}.{metric}", label=f"{name}: {label}", period=cutoff,

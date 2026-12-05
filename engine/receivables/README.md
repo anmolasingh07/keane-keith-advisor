@@ -6,6 +6,6 @@ The snapshot matches gross invoices from the Close period to positive bank credi
 
 The age is measured from invoice date, and overdue means an open balance after invoice date plus that cafe's terms from the workbook's **Cafes** tab. An invoice due on the snapshot date is not overdue. Sources are keys in the supplied Close's records.
 
-On the Larkhall pack, monetary methods use the auditor's `calc:` expressions. The auditor checks the arithmetic on the selected rows, not invoice matching or the due-date comparison. Oldest-open age still needs auditor support for date subtraction.
+On the Larkhall pack, monetary methods use the auditor's `calc:` expressions. Oldest-open age uses `days: <as_of date> - rN.date`, where `rN` points to the oldest open invoice in `sources`. The auditor checks the arithmetic on the selected rows, not the invoice matching or the due-date comparison.
 
 Run with the pack set up per the repository README: `python -m unittest engine.receivables.test_receivables`.
