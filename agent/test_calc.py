@@ -62,6 +62,9 @@ class CalcTest(unittest.TestCase):
 
     def test_only_the_current_question_accepts_its_calculation(self):
         entry = calc("difference", [self.sep, self.nov], self.ledger)
+        stored_numbers = narrator.allowed_numbers(self.facts)
+        while float(abs(entry["value"])) in stored_numbers:
+            entry = calc("sum", [entry["id"], entry["id"]], self.ledger)
         parts = {"answer": ask._p("The change was {fact:" + entry["id"] + "}."),
                  "how_we_know": [], "assumptions": [], "cannot_establish": []}
         filled = ask._fill(parts, self.facts, self.ledger)
