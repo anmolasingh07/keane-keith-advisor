@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 from collections import defaultdict
 from datetime import datetime
@@ -8,11 +9,17 @@ from decimal import Decimal
 from pathlib import Path
 
 import pdfplumber
+import pytest
 
 from ingest.payroll_loan_prices.read import read
 
 
-PACK = Path(__file__).resolve().parents[2] / "data" / "pack"
+ROOT = Path(__file__).resolve().parents[2]
+PACK = Path(os.environ.get("KK_PACK", ROOT / "data" / "pack"))
+pytestmark = pytest.mark.skipif(
+    not (PACK / "schema").exists(),
+    reason="pack not in data/pack (set KK_PACK)",
+)
 
 
 def _bank_lines(keyword: str):
@@ -104,4 +111,10 @@ def test_every_payroll_loan_insurance_and_price_list_pdf_is_documented():
     )
     assert len({record["id"] for record in result["records"]}) == len(
         result["records"]
+    )
+    assert all(
+        "row" not in record["source"]
+        and "page" in record["source"]
+        and "line" in record["source"]
+        for record in result["records"]
     )

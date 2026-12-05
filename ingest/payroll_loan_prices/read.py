@@ -34,7 +34,7 @@ def _read_pdf(path: Path) -> tuple[list[str], list[list[str]]]:
 
 def _source(pack: Path, path: Path, page: int, line: int) -> dict:
     relative_path = path.relative_to(pack).as_posix()
-    return {"file": relative_path, "page": page, "line": line, "row": line}
+    return {"file": relative_path, "page": page, "line": line}
 
 
 def _doc_source(pack: Path, path: Path, pages: int) -> dict:
