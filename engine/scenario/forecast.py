@@ -20,6 +20,7 @@ class Drivers:
     kg_per_month: Decimal | None = None
     payment_days: int | None = None
     roast_loss: Decimal = D(".15")
+    cash_buffer: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,17 @@ def _weekday_occurrence(past, year, month):
     first = date(year, month, 1)
     offset = (past.weekday() - first.weekday()) % 7 + ((past.day - 1) // 7) * 7
     return first + offset * DAY
+
+
+def _fixed_outgoing(title):
+    title = title.upper()
+    if title.startswith("STOCKWELL ARCHES LTD RENT"):
+        return "rent"
+    if title.startswith("ALDERWAY BUSINESS FIN"):
+        return "loan"
+    if title.endswith(" SALARY"):
+        return "net_payroll"
+    return None
 
 
 def _baseline(close, history, start, end):
@@ -89,16 +101,17 @@ def _baseline(close, history, start, end):
     for year, month in sorted(months):
         last = calendar.monthrange(year, month)[1]
         for past, title, amount, ref in history:
+            fixed = _fixed_outgoing(title)
             title = title.upper()
             direct_date = date(year, month, min(past.day, last))
             sources = (ref,)
-            if title.startswith("STOCKWELL ARCHES LTD RENT"):
+            if fixed == "rent":
                 direct_date = _business_day(close, date(year, month, 1))
-            elif title.startswith("ALDERWAY BUSINESS FIN"):
+            elif fixed == "loan":
                 direct_date = _business_day(close, date(year, month, 15))
             elif title == "HMRC PAYE NIC":
                 direct_date = _business_day(close, date(year, month, 22))
-            elif title.endswith(" SALARY"):
+            elif fixed == "net_payroll":
                 direct_date = _business_day(close, date(year, month, last), -1)
             elif title == "MONTHLY ACCOUNT FEE":
                 direct_date = date(year, month, last)
@@ -142,6 +155,8 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
         raise ValueError("Price per kg must be positive and finite")
     if not drivers.roast_loss.is_finite() or not 0 <= drivers.roast_loss < 1:
         raise ValueError("Roast loss must be in [0, 1)")
+    if drivers.cash_buffer is not None and (not drivers.cash_buffer.is_finite() or drivers.cash_buffer < 0):
+        raise ValueError("Cash buffer must be non-negative and finite")
 
     start = close.end + DAY
     end = start + (7 * WEEKS - 1) * DAY
@@ -207,6 +222,27 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
 
     add("opening", "Opening bank balance", opening, "GBP", [bank_ref],
         "bank.month_end_balance", month_key)
+    fixed_outgoings = defaultdict(list)
+    for _, title, amount, ref in history:
+        category = _fixed_outgoing(title)
+        if category is not None and amount < 0:
+            fixed_outgoings[category].append((amount, ref))
+    default_buffer, buffer_refs = D(0), []
+    for category, label in (("rent", "Rent"), ("loan", "Loan repayment"), ("net_payroll", "Net payroll")):
+        rows = fixed_outgoings[category]
+        if not rows:
+            raise ValueError(f"No {label.lower()} debit in the {month_key} bank export")
+        amount = -sum(amount for amount, _ in rows)
+        refs = [ref for _, ref in rows]
+        default_buffer += amount
+        buffer_refs.extend(refs)
+        add(f"assumption.cash_buffer.{category}", f"Monthly fixed outgoings: {label}", amount, "GBP", refs,
+            "calc: -sum(bank_amount) # Fixed outgoings from the bank export.", month_key)
+    buffer = default_buffer if drivers.cash_buffer is None else drivers.cash_buffer
+    add("assumption.cash_buffer", "Minimum cash buffer", buffer, "GBP", buffer_refs,
+        "calc: -sum(bank_amount) # One month of bank rent, loan repayment and net payroll."
+        if drivers.cash_buffer is None else
+        "Scenario input overrides the default; cited bank rows support the default, not the override.")
     add("assumption.horizon", "Forecast length", WEEKS, "weeks", [bank_ref],
         "Model assumption: consecutive seven-day weeks from the day after the closing balance.")
     add("assumption.baseline", "Existing-business cash schedule", "November cash repeated", "text",
@@ -300,7 +336,6 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
     add("steamline.peak_cash_draw", "Peak Steamline cash tied up", max_draw, "GBP", model_refs,
         "Greatest drop versus baseline on the same date, ignoring available opening cash.")
 
-    results = {}
     for case, flows in (("baseline", baseline), ("steamline", baseline + incremental)):
         balance = opening
         low, low_date = None, start
@@ -331,12 +366,12 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
             comparison_refs, "Minimum end-of-day balance across the forecast, after same-day inflows and outflows.")
         add(f"{case}.lowest_date", f"{case.title()} date of lowest balance", low_date.isoformat(), "date",
             comparison_refs, "First date attaining the minimum end-of-day balance across the forecast.")
-        results[case] = (max(D(0), -low), comparison_refs)
-    base_gap, base_refs = results["baseline"]
-    scenario_gap, scenario_refs = results["steamline"]
-    add("steamline.total_funding_gap", "Total Steamline-case cash shortfall", scenario_gap, "GBP", scenario_refs,
-        "Funds needed to keep the lowest Steamline-case daily balance at or above zero.")
-    add("steamline.extra_working_capital", "Extra funding needed versus baseline",
-        max(D(0), scenario_gap - base_gap), "GBP", base_refs + scenario_refs,
-        "Positive increase in the cash shortfall, over the baseline cash shortfall.")
+        add(f"{case}.extra_working_capital", f"{case.title()} working capital needed to meet the cash buffer",
+            max(D(0), buffer - low), "GBP", buffer_refs + comparison_refs,
+            f'calc: positive(fact("scenario.assumption.cash_buffer") - fact("scenario.{case}.lowest_balance")) '
+            "# Extra funding needed to keep the lowest daily balance at or above the buffer.")
+        if case == "steamline":
+            add("steamline.total_funding_gap", "Total Steamline-case cash shortfall", max(D(0), -low), "GBP",
+                comparison_refs, 'calc: positive(-fact("scenario.steamline.lowest_balance")) '
+                "# Cash shortfall against zero, separate from the buffer requirement.")
     return facts
