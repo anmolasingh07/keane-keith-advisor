@@ -103,7 +103,7 @@ def _stripe(close, flags):
     missing = set()
     linked_evidence = []
     missing_orders = set()
-    included_orders = set()
+    included_orders = {}
     unknown_order = False
     activity = {ref: (ident, row) for ident, (row, ref) in close.activity.items()}
     payout_rows = {row["balance_transaction_id"]: (row, ref)
@@ -133,7 +133,7 @@ def _stripe(close, flags):
                 unknown_order = True
             continue
         if order:
-            included_orders.add(order)
+            included_orders[order] = order_refs
         packs.update(counts)
         refs.append(ref)
     fees = D(0)
@@ -148,6 +148,8 @@ def _stripe(close, flags):
                 linked_evidence.extend([ref, *order_refs])
                 continue
             refs.extend(order_refs)
+            if unknown_order:
+                refs.extend(included_orders[order])
         fees += entry["amount"]
         refs.append(ref)
     unreadable = []

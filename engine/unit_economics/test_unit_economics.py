@@ -98,6 +98,35 @@ class UnitEconomicsTests(unittest.TestCase):
                          - {charge_ref, dispute_ref})
         self.assertEqual(set(gap["sources"]), {charge_ref, payout_ref, dispute_ref})
 
+    def test_stripe_retained_adjustment_cites_payout_order_evidence(self):
+        close = copy(self.close)
+        excluded_id = "txn_3TmLk010493"
+        retained_id = "txn_3TmLk010674"
+        excluded, excluded_ref = close.activity[excluded_id]
+        retained, retained_ref = close.activity[retained_id]
+        _, dispute_ref = close.activity["txn_3TmLk010724"]
+        payout_ref = next(ref for payout in close.payouts for row, ref in payout["rows"]
+                          if row["balance_transaction_id"] == retained_id)
+        close.activity = {
+            **close.activity,
+            excluded_id: ({**excluded, "description": None}, excluded_ref),
+            retained_id: ({**retained, "description": retained["description"].split(" - ", 1)[1]}, retained_ref),
+        }
+        close.payouts = [
+            {**payout, "rows": [(row, ref) for row, ref in payout["rows"]
+                                if row["balance_transaction_id"] != excluded_id]}
+            for payout in close.payouts
+        ]
+
+        facts, flags = build(close)
+        by_key = {fact["id"].removeprefix("unit_economics."): fact for fact in facts}
+        for key in ("stripe.fees", "stripe.margin"):
+            with self.subTest(key=key):
+                self.assertIn(dispute_ref, by_key[key]["sources"])
+                self.assertIn(payout_ref, by_key[key]["sources"])
+        gap = next(flag for flag in flags if flag["key"] == "unit_economics.stripe_weight_gap")
+        self.assertEqual(gap["sources"], [excluded_ref])
+
     def test_outputs_keep_resolving_pack_refs(self):
         for output in self.facts + self.flags:
             self.assertTrue(output["sources"])
