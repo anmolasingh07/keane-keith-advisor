@@ -11,6 +11,7 @@ from pathlib import Path
 
 _CHAT_LINE = re.compile(r"^\[(\d{2}/\d{2}/\d{4}), (\d{2}:\d{2}:\d{2})\] ([^:]+): (.*)$")
 _ATTACHMENT = re.compile(r"<attached: ([^>]+)>")
+_ENCRYPTION_NOTICE = "Messages and calls are end-to-end encrypted."
 
 
 def _email_body_and_attachments(message):
@@ -70,6 +71,8 @@ def _chat_events(path: Path):
         line = raw_line.replace("\u200e", "")
         match = _CHAT_LINE.match(line)
         if match:
+            if match.group(4).startswith(_ENCRYPTION_NOTICE):
+                continue
             if current is not None:
                 events.append(current)
             date_text, time_text, sender, body = match.groups()
