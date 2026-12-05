@@ -182,7 +182,7 @@ STEPS = [("Operating profit", ["operating_profit"]), ("Cafés paying later", ["d
          ("Stripe and market settlement", ["settlement"]), ("Suppliers and payroll timing", ["creditors"]),
          ("VAT", ["vat_accrual", "vat_paid"]), ("Green coffee bought ahead", ["green_coffee"]),
          ("FX and transfer fees", ["fx", "transfer_fees"]), ("Card spend timing", ["card"]),
-         ("Espresso grinder", ["capital_spend"]), ("Loan repayments", ["loan_interest", "loan_capital"]),
+         ("Espresso grinder (ex-VAT)", ["capital_spend"]), ("Loan repayments", ["loan_interest", "loan_capital"]),
          ("Items for Fiona to explain", ["london_direct_card", "okonjo_transfer", "market_float"])]
 
 
@@ -402,6 +402,17 @@ def fiona_page(query):
     return page("/fiona", "Approvals", "".join(body))
 
 
+def _paid_after_low(live):
+    """True when Steamline's first payment lands after the forecast's lowest balance."""
+    from datetime import date, timedelta
+    try:
+        first = date.fromisoformat(live["scenario.assumption.launch"]["value"]) + timedelta(
+            days=int(live["scenario.assumption.customer_terms"]["value"]))
+        return first > date.fromisoformat(live["scenario.steamline.lowest_date"]["value"])
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def steamline_page(query):
     fs = facts()
     base = {k: fs[k] for k in fs if k.startswith("scenario.")}
@@ -431,6 +442,13 @@ def steamline_page(query):
                    f'You would need {esc(v("scenario.steamline.extra_working_capital"))} of extra working capital.</div>')
     else:
         verdict = '<div class="verdict good">With these terms the bank stays above the minimum cash buffer.</div>'
+    be = live.get("scenario.break_even_price", {}).get("value")
+    if be is not None and float(price) < be:
+        verdict += (f'<div class="verdict bad">At £{float(price):,.2f}/kg the price is below the {esc(v("scenario.break_even_price"))} '
+                    'break-even, so every kg loses money even before overheads.</div>')
+    elif _paid_after_low(live):
+        verdict += ('<p class=muted>Steamline pays after the forecast\'s lowest point, so price changes the profit but not the '
+                    'lowest balance. Shorter payment terms or lower volume move the cash.</p>')
     weeks = sorted({m[1] for k in live if (m := re.match(r"scenario\.steamline\.week_(\d+)\.closing", k))})
     buffer = live.get("scenario.assumption.cash_buffer", {}).get("value", 0)
     vals = [(live.get(f"scenario.baseline.week_{w}.closing", {}).get("value", 0), live[f"scenario.steamline.week_{w}.closing"]["value"]) for w in weeks]
@@ -532,6 +550,10 @@ class Handler(BaseHTTPRequestHandler):
             kind = "application/pdf" if path.suffix.lower() == ".pdf" else "text/plain; charset=utf-8" if path.suffix.lower() in (
                 ".csv", ".txt", ".eml", ".xml", ".md", ".json") else "application/octet-stream"
             return self.send(path.read_bytes(), kind, extra={"Content-Disposition": f'inline; filename="{path.name}"'})
+        if parts.path == "/favicon.ico":
+            icon = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" '
+                    'fill="#8a4b22"/></svg>')
+            return self.send(icon, "image/svg+xml")
         if parts.path in ("/ask", "/api/ask"):
             r = ask.answer(query.get("q", query.get("question", "")), "accountant" if query.get("mode") == "accountant" else "owner")
             return self.send(json.dumps(r, default=str), "application/json")
