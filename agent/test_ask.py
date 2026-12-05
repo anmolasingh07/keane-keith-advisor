@@ -1,4 +1,4 @@
-"""Runs agent/evals.json through the ask agent (rule-based planner, no API key needed)."""
+"""Runs agent/evals_rules.json through the ask agent (rule-based planner, no API key needed)."""
 import json
 import unittest
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 from agent import ask, narrator
 from agent.test_narrator import real_facts
 
-EVALS = json.loads((Path(__file__).parent / "evals.json").read_text())
+EVALS = json.loads((Path(__file__).parent / "evals_rules.json").read_text())
 
 
 def all_text(r):
