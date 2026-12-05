@@ -10,9 +10,9 @@ Coordinator updates this every 15 minutes.
 | 3 | till | | | | | |
 | 4 | sales_invoices | | | | | |
 | 5 | bills | | | | | |
-| 6 | payroll_loan_prices | | | | | |
-| 7 | spreadsheet | | | | | |
-| 8 | messages | | | | | |
+| 6 | payroll_loan_prices | coordinator (local) | local branch, awaiting repo access | 5 pass | 66 / 14 / 0 | final loan instalment £599.91 |
+| 7 | spreadsheet | coordinator (local) | local branch, awaiting repo access | 5 pass | 0 / 10 / 0 | Cafes 942 kg vs invoices 896.67 kg/month; Sales tab sums GBP+USD |
+| 8 | messages | coordinator (local) | local branch, awaiting repo access | 5 pass | 0 / 0 / 106 | Bluebell sender kept as written |
 | 9 | general | | | | | |
 | 10 | matcher | | | | | |
 
@@ -30,6 +30,10 @@ Priority (aligned to Anmol's CONTRACT.md, 13:05): 8 messages, 6 payroll_loan_pri
   Cafes tab, messages. Only `engine/auditor` (PR #5) reads `out/records.jsonl`, by `id`, `source.file`,
   `source.row` and the amount fields. App branches read `out/facts.json`/`flags.json` only.
   Adapted: priority above; ingest ids stay in the `lar-` namespace so they never collide with Close keys.
+
+- 13:25: PRs #6, #8, #12, #13, #14 merged (unit economics, forecast/scenario, monthly bridge). No CONTRACT.md change.
+  close.py already indexes the workbook tabs (auditor cites `close.workbook[...]` refs), so the spreadsheet reader
+  stays document-level; no per-cafe ingest records added.
 
 ## Questions for Anmol
 
