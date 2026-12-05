@@ -32,9 +32,16 @@ def big(v):
     return f'<span class=dk-cur>{s}£</span>{n}<span class=dk-unit>{u}</span>'
 
 
+GROUPS = {"Cash in bank": "cash", "Burn": "cash", "Solvency": "cash", "Expenses": "cash",
+          "Debtors": "owed", "Debtors by café": "owed",
+          "Sales": "sales", "Margin per kilo": "sales", "USD rate": "sales"}
+TABS = [("cash", "Cash"), ("owed", "Who owes you"), ("sales", "Sales and margin")]
+
+
 def tile(cls, title, inner, href=None):
     t = f'<a class=dk-more href="{esc(href)}">Sources →</a>' if href else ""
-    return f'<section class="tile {cls}"><div class=dk-th><h3>{esc(title)}</h3>{t}</div>{inner}</section>'
+    g = GROUPS.get(title, "cash")
+    return f'<section class="tile {cls}" data-g={g}><div class=dk-th><h3>{esc(title)}</h3>{t}</div>{inner}</section>'
 
 
 def legend(items):
@@ -272,7 +279,13 @@ def dashboard(fs, records, rates):
     return ("<style>" + CSS + "</style><div class=dash><div class=dhead><div><h1>Cash dashboard</h1>"
             "<p>Larkhall Coffee Roasters · September to November 2026 · from the bank, invoices and payouts</p></div>"
             "<p class=hint>Hover any chart for figures · click a mark to see its source rows</p></div>"
-            f'<div class=tiles>{"".join(tiles)}</div></div>')
+            '<div class=dtabs role=tablist>' + "".join(
+                f'<button type=button role=tab data-t={k} class="{"on" if i == 0 else ""}">{esc(v)}</button>' for i, (k, v) in enumerate(TABS))
+            + '<button type=button role=tab data-t=all>Show all</button></div>'
+            f'<div class=tiles data-show=cash>{"".join(tiles)}</div></div>'
+            "<script>document.querySelectorAll('.dtabs button').forEach(b=>b.onclick=()=>{"
+            "document.querySelectorAll('.dtabs button').forEach(x=>x.classList.toggle('on',x===b));"
+            "document.querySelector('.tiles').dataset.show=b.dataset.t})</script>")
 
 
 CSS = """
@@ -305,4 +318,15 @@ CSS = """
 .ch .ax{font-size:12px;fill:#8d8980}.ch .lab{font-size:13px;fill:#44403c;font-weight:600}
 .ch .vl{font-size:12.5px;fill:#151412;font-weight:600}.ch .il{font-size:12.5px;fill:#fff;font-weight:700}
 .ch a,.ch [data-tip]{cursor:pointer}.ch [data-tip]:hover rect,.ch [data-tip]:hover circle{filter:brightness(1.1)}
+.dtabs{display:inline-flex;gap:4px;background:#f1eee7;border-radius:999px;padding:4px;margin:0 0 16px}
+.dtabs button{background:transparent;color:var(--mut);border:0;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer}
+.dtabs button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px #0000001a}
+.tiles[data-show=cash] .tile:not([data-g=cash]),.tiles[data-show=owed] .tile:not([data-g=owed]),.tiles[data-show=sales] .tile:not([data-g=sales]){display:none}
+.tiles[data-show=cash] .tile,.tiles[data-show=owed] .tile{grid-column:span 6}
+.tiles[data-show=sales] .tile{grid-column:span 6}.tiles[data-show=sales] .tile.w2 svg{max-height:220px}
+.tile{overflow:hidden}
+.tile .dk-big{font-size:clamp(30px,3.4vw,44px);overflow-wrap:anywhere}
+.tile .dk-big .dk-note{display:block;margin:4px 0 0}
+.tile .dk-alert .dk-big{font-size:clamp(26px,2.6vw,34px)}
+.tile .dk-sub{overflow-wrap:anywhere}
 """
