@@ -167,6 +167,28 @@ input[type=range]{width:100%;accent-color:var(--brand)}
 .back{font-size:14px;color:var(--muted);text-decoration:none} .back:hover{color:var(--brand)}
 .empty{text-align:center;padding:30px;color:var(--muted)}
 @media(max-width:800px){.grid,.grid.g3,.grid.g2,.slider{grid-template-columns:1fr 1fr}.nav .who{display:none}}
+
+/* Warm portfolio theme, toned down: neutral surfaces, one warm accent */
+:root{--bg:#fcfbf8;--ink:#151412;--muted:#6b6862;--line:#ebe8e0;--brand:#151412;--brand2:#e2552d}
+body{background:var(--bg);color:var(--ink)}
+header{background:var(--bg);border-bottom:1px solid var(--line)}
+.logo i{background:#151412;border-radius:50%;width:12px;height:12px}
+.nav a.t.on{background:transparent;color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink);border-radius:0}
+h1{font-size:46px;line-height:1.02;letter-spacing:-.045em;font-weight:650;margin:10px 0 14px}
+h2{letter-spacing:-.03em}
+.eyebrow{text-transform:none;letter-spacing:0;font-weight:500;font-size:13px;display:flex;gap:8px;align-items:center}
+.eyebrow:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--brand2);display:inline-block}
+.card,.kpi,.pcard,.acct{border-radius:20px;border-color:var(--line);box-shadow:none;background:#fff}
+.kpi{padding:22px 24px} .kpi .v{font-size:30px;letter-spacing:-.04em;color:var(--ink);white-space:nowrap}
+.kpi.good .v,.kpi.bad .v{color:var(--ink)} .kpi.good{background:#f6f8f3} .kpi.bad{background:#fbf5f2}
+.pcard{background:#faf8f4;padding:20px 22px} .pcard .pi{font-size:18px;opacity:.8} .pcard h3{font-size:17px;letter-spacing:-.01em}
+.action{background:transparent;border:1px solid var(--ink);border-radius:999px;color:var(--ink);padding:12px 22px}
+a.n{background:transparent;color:var(--ink);border-bottom:1.5px solid var(--brand2);border-radius:0;padding:0 1px}
+a.n:hover{background:#fbeee8}
+button,.btn{background:var(--ink);border-radius:999px} button.approve{background:#2f6b45}
+.chips a{border-radius:999px} .answer{background:#faf8f4;border-color:var(--line)}
+input[type=text]{border-radius:999px;padding:12px 20px}
+.wf .bar{border-radius:999px}
 """
 CSS += charts.CSS
 
