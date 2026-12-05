@@ -130,6 +130,9 @@ class ReconciliationTests(unittest.TestCase):
             discounted = "2026-11-29,12:00,Hot Drinks,Flat White,£30,£30,TP-overlap\n"
             (week / "till-1.csv").write_text(header + full, encoding="utf-8")
             (week / "till-2.csv").write_text(header + discounted + full, encoding="utf-8")
+            (week / "till-3.csv").write_text(
+                "Transaction ID,Discounts,Net Sales,Item,Category,Time,Date\n"
+                "TP-overlap,£0,£60,Flat White,Hot Drinks,12:00,2026-11-29\n", encoding="utf-8")
 
             result = Close(data, "open")
             sale = next(row for row in result.entries[6] if row["label"].endswith("2026-11-29"))

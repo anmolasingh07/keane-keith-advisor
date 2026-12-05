@@ -127,7 +127,7 @@ class Close:
                         ident = r["transaction_id"]
                         key = frozenset((name, tuple(value) if name is None else value) for name, value in r.items())
                         till_occurrences[key] += 1
-                        self.unique(till_rows, (*key, till_occurrences[key]) if ident else ident, r, ref)
+                        self.unique(till_rows, (key, till_occurrences[key]) if ident else ident, r, ref)
                 except (KeyError, ValueError, ArithmeticError):
                     self.flag("Unreadable row", "This row was excluded. Check the date and amount fields.", [ref])
         self.stripe(payout_rows, incomplete_payouts)
