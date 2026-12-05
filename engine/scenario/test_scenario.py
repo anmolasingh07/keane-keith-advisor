@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from engine import __main__ as runner
 from engine.base import load_close, write_outputs
-from engine.scenario import Drivers, build_facts
+from engine.scenario import Drivers, build_facts, run
 
 
 D = Decimal
@@ -41,6 +41,9 @@ class ScenarioPackTest(unittest.TestCase):
         self.assertEqual(scenario["assumption.price"]["value"], D("19.50"))
         self.assertEqual(scenario["steamline.lowest_balance"]["value"], D("2240.72"))
         self.assertEqual(scenario["steamline.lowest_date"]["value"], "2027-02-24")
+        self.assertEqual(scenario["assumption.cash_buffer"]["value"], D("6626.88"))
+        self.assertEqual(scenario["baseline.extra_working_capital"]["value"], 0)
+        self.assertEqual(scenario["steamline.extra_working_capital"]["value"], D("4386.16"))
         for id_ in ("steamline.lowest_balance", "steamline.lowest_date"):
             self.assertEqual(scenario[id_]["sources"], self.by_id[id_]["sources"])
 
@@ -74,14 +77,38 @@ class ScenarioPackTest(unittest.TestCase):
             low = date.fromisoformat(self.by_id[f"{case}.lowest_date"]["value"])
             self.assertLessEqual(start, low)
             self.assertLessEqual(low, date(2027, 3, 1))
-        scenario_gap = max(D(0), -self.by_id["steamline.lowest_balance"]["value"])
-        baseline_gap = max(D(0), -self.by_id["baseline.lowest_balance"]["value"])
-        self.assertEqual(self.by_id["steamline.extra_working_capital"]["value"],
-                         max(D(0), scenario_gap - baseline_gap))
         with TemporaryDirectory() as path:
             write_outputs(self.facts, [], out=path)
             saved = json.loads((Path(path) / "facts.json").read_text())
             self.assertEqual(index(saved)["opening"]["value"], 20779.62)
+
+    def test_cash_buffer_cites_bank_outgoings_and_can_be_overridden(self):
+        expected = {
+            "rent": (D("2200.00"), ["row 6"]),
+            "loan": (D("600.00"), ["row 40"]),
+            "net_payroll": (D("3826.88"), ["row 74", "row 75"]),
+        }
+        refs = []
+        for name, (amount, rows) in expected.items():
+            part = self.by_id[f"assumption.cash_buffer.{name}"]
+            self.assertEqual(part["value"], amount)
+            self.assertEqual([self.close.records[ref][:2] for ref in part["sources"]],
+                             [("clients/larkhall/bank/2026-11.csv", row) for row in rows])
+            refs.extend(part["sources"])
+        self.assertEqual(self.by_id["assumption.cash_buffer"]["sources"], refs)
+        for case in ("baseline", "steamline"):
+            needed = self.by_id[f"{case}.extra_working_capital"]
+            self.assertTrue(set(refs).issubset(needed["sources"]))
+        facts, _ = run(self.close, cash_buffer=D("10000"))
+        override = index(facts)
+        self.assertEqual(override["assumption.cash_buffer"]["value"], D("10000"))
+        self.assertEqual(override["baseline.extra_working_capital"]["value"], D("990.23"))
+        self.assertEqual(override["steamline.extra_working_capital"]["value"], D("7759.28"))
+        zero = index(build_facts(self.close, Drivers(D("19.50"), cash_buffer=D(0))))
+        self.assertEqual(zero["assumption.cash_buffer"]["value"], D(0))
+        self.assertEqual(zero["steamline.extra_working_capital"]["value"], D(0))
+        with self.assertRaisesRegex(ValueError, "Cash buffer must be non-negative and finite"):
+            build_facts(self.close, Drivers(D("19.50"), cash_buffer=D("-1")))
 
     def test_steamline_dates_terms_and_costs(self):
         values = {key: fact["value"] for key, fact in self.by_id.items()}

@@ -8,7 +8,7 @@ from .forecast import Drivers, build_facts
 __all__ = ["Drivers", "build_facts", "run"]
 
 
-def run(close=None):
+def run(close=None, *, cash_buffer=None):
     close = close or load_close()
     header = None
     cafes = []
@@ -25,7 +25,7 @@ def run(close=None):
     if len(guides) != 1 or not isinstance(guide := next(iter(guides)), str) or not guide.endswith("/kg"):
         raise ValueError("Expected one wholesale price guide in the Cafes workbook tab")
     refs = [ref for _, _, ref in cafes]
-    facts = build_facts(close, Drivers(price_per_kg=money(guide.removesuffix("/kg"))))
+    facts = build_facts(close, Drivers(price_per_kg=money(guide.removesuffix("/kg")), cash_buffer=cash_buffer))
     price = next(fact for fact in facts if fact["id"] == "scenario.assumption.price")
     price["sources"].extend(refs)
     price["method"] = "Use the workbook's wholesale price guide as an illustrative input, not a Steamline quote."
