@@ -68,6 +68,27 @@ class LarkhallPNLTest(unittest.TestCase):
         self.assertIn("pnl.2026-10.bci-5512", self.flags)
         self.assertTrue(any(flag["title"] == "Cost document not posted" for flag in self.flags.values()))
 
+    def test_bluebell_uses_the_supplier_invoice_and_flags_conflicting_tracker_vat(self):
+        invoice = next(entry for entry in self.close.entries[7] if entry["label"] == "BCI-5512")
+        invoice_ref = invoice["refs"][0]
+        tracker, tracker_ref = next(
+            (row, ref) for row, ref in self.close.workbook["Costs"]
+            if row[2:4] == ("Green Coffee", "BCI-5512")
+        )
+        self.assertTrue(self.close.records[invoice_ref][0].endswith("/bluebell_coffee_imports_BCI-5512.pdf"))
+        self.assertEqual(invoice["amount"], Decimal("3600.00"))
+        invoice_vat = next(entry for entry in self.close.entries[4] if entry["label"] == "BCI-5512")
+        self.assertEqual(invoice_vat["amount"], Decimal("720.00"))
+        self.assertEqual(tracker[4], 720)
+
+        fact = self.facts["pnl.2026-10.cost.green_coffee"]
+        self.assertIn(invoice_ref, fact["sources"])
+        self.assertNotIn(tracker_ref, fact["sources"])
+        flag = self.flags["pnl.2026-10.bci-5512"]
+        self.assertLessEqual({invoice_ref, tracker_ref}, set(flag["sources"]))
+        self.assertIn("Fiona:", flag["detail"])
+        self.assertEqual(flag["detail"].count("?"), 1)
+
     def test_sources_resolve_to_close_records(self):
         self.assertEqual(len(self.facts), self.fact_count)
         self.assertEqual(len(self.flags), self.flag_count)

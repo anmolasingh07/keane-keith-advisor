@@ -169,6 +169,8 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
 
     loan_refs = defaultdict(list)
     unmatched_cards = defaultdict(list)
+    green_tracker_refs = {row[2]: ref for row, ref in close.workbook.get("Green coffee", [])
+                          if len(row) > 2 and row[2]}
     for row, ref in close.workbook.get("Costs", []):
         if len(row) < 4:
             continue
@@ -183,10 +185,15 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
                                [ref]))
         elif kind == "Green Coffee" and ident in posted:
             price, refs, _ = posted[ident]
-            if money(row[5]) - money(row[4]) != price or money(row[4]):
-                flags.append(_flag(f"{_period(when)}.{ident.lower()}", "Green coffee tracker conflicts with the invoice",
-                                   f"The Costs tab amount or VAT treatment disagrees with the invoice for {ident}; the invoice controls this P&L. Fiona: should the tracker be corrected?",
-                                   refs + [ref]))
+            tracker_vat = money(row[4])
+            if money(row[5]) - tracker_vat != price or tracker_vat:
+                evidence = refs + [ref]
+                if ident in green_tracker_refs:
+                    evidence.append(green_tracker_refs[ident])
+                flags.append(_flag(f"{_period(when)}.{ident.lower()}", "Green coffee VAT treatment needs review",
+                                   f"The Costs tab shows £{tracker_vat:,.2f} VAT on {ident}. The P&L includes only "
+                                   f"the supplier invoice's £{price:,.2f} net. Fiona: which VAT treatment should apply to this invoice?",
+                                   evidence))
 
     for issue in close.issues.values():
         if issue["title"] not in {"Invoice contains embedded instructions", "Document could not be posted"}:
