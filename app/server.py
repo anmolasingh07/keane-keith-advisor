@@ -127,6 +127,8 @@ button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;colo
 .answer .big{font-size:17px;font-weight:500;margin:0 0 14px} .answer.refused{background:var(--badbg);border-color:#f1c9bb}
 .part{border-top:1px solid #efe4d8;padding:10px 0 4px} .part ul{margin:4px 0 6px;padding-left:20px} .part li{margin:3px 0;font-size:14.5px}
 .part.fiona p{margin:4px 0 8px;font-weight:500}
+.calculation:not(:target){display:none}
+.calculation:target{scroll-margin-top:80px}
 .flag{border-left:4px solid #d6d3d1} .flag.Hold{border-left-color:var(--bad)} .flag.top{border-left-color:var(--brand2)}
 .flag.accepted{border-left-color:var(--good);opacity:.85} .flag.rejected{opacity:.55}
 .flag h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -255,8 +257,10 @@ def kpi(fs, fid, label, sub="", tone=""):
             f'<div class=v>{sign}{esc(narrator.fmt(f))}</div><div class=s>{sub}</div></a>')
 
 
-QUESTIONS = ["Why did my bank fall?", "Can I take Steamline at £15/kg?", "Which cafes owe me money?"]
-ACCOUNTANT_QUESTIONS = ["Can we reclaim the £720 on BCI-5512?", "Why did my bank fall?", "Update Bluebell's bank details"]
+QUESTIONS = ["What's my biggest driver of revenue?", "Why did my bank fall while sales grew?",
+             "Can I take Steamline at £15/kg?", "Which cafes owe me money?"]
+ACCOUNTANT_QUESTIONS = ["Can we reclaim the £720 on BCI-5512?", "Why did my bank fall while sales grew?",
+                        "What's my margin per kg wholesale?", "Which cafes owe me money?"]
 
 
 def ask_box(path, query, mode, questions):
@@ -267,29 +271,107 @@ def ask_box(path, query, mode, questions):
            f'<form action="{path}#ask" class=ask><input type=text name=q value="{esc(q)}" placeholder="{esc(questions[0])}" autocomplete=off>'
            f'<button>Ask</button></form><div class=chips>{chips}</div>']
     if q:
-        out.append(render_answer(ask.answer(q, mode)))
+        try:
+            response = ask.answer(q, mode)
+        except Exception:
+            response = {"answer": {"text": "No verified answer is available."},
+                        "label": "Claude unavailable: the answer service could not complete the request."}
+        out.append(render_answer(response))
     out.append("</div>")
     return "".join(out)
 
 
 def render_answer(r):
-    fs = r["facts"]
+    ledger = r.get("ledger", {})
+    fs = {**facts(), **r.get("facts", {}), **ledger} if ledger or "answer_template" in r else r.get("facts", {})
+    figures = r.get("figures", [])
+    calculations = {}
 
-    def item(i):
-        return linkify(esc(i["text"]), i["facts"], fs)
+    def figure(fid):
+        fact = fs[fid]
+        return narrator.fmt(fact)
+
+    def citation(fid, text=None):
+        if fid not in fs:
+            return esc(text if text is not None else fid)
+        if fid in ledger:
+            anchor = calculations.setdefault(fid, f"ask-calculation-{len(calculations) + 1}")
+            href = f"#{anchor}"
+        else:
+            href = f"/fact?id={quote(fid, safe='')}"
+        shown = figure(fid) if text is None else text
+        return f'<a class=n href="{href}" title="{esc(fs[fid].get("label", fid))}">{esc(shown)}</a>'
+
+    def item(value):
+        if isinstance(value, dict):
+            text = value.get("text", "")
+            cited = value.get("facts", [])
+        else:
+            text, cited = value, []
+        by_value = {figure(fid): fid for fid in cited if fid in fs and figure(fid)}
+        tokens = [r"\{f[1-9][0-9]*\}"]
+        if by_value:
+            values = "|".join(map(re.escape, sorted(by_value, key=len, reverse=True)))
+            tokens.append(rf"(?<![\w.,])(?:{values})(?!\w|[.,]\d)")
+        html = []
+        end = 0
+        for match in re.finditer("|".join(tokens), text):
+            html.append(esc(text[end:match.start()]))
+            token = match[0]
+            if token.startswith("{f") and token.endswith("}"):
+                index = int(token[2:-1]) - 1
+                fid = figures[index] if index < len(figures) else None
+                html.append(citation(fid) if fid in fs else "Figure unavailable")
+            else:
+                html.append(citation(by_value[token], token))
+            end = match.end()
+        html.append(esc(text[end:]))
+        return "".join(html)
+
     def block(title, items, icon):
-        if not items:
-            return ""
-        lis = "".join(f"<li>{item(i)}</li>" for i in items)
-        return f'<div class=part><div class=ph>{icon} {title}</div><ul>{lis}</ul></div>'
-    check = ('<span class=check>✓ Every figure is a cited fact. Nothing was computed by the model.</span>' if not r["rejected"] else
-             f'<span class="check warn">✓ A model draft used unverified numbers ({esc(", ".join(map(str, r["rejected"])))}) and was blocked. This is the checked answer.</span>')
+        if isinstance(items, (str, dict)):
+            items = [items]
+        return section(title, [item(i) for i in items], icon)
+
+    def section(title, rendered, icon):
+        lis = "".join(f"<li>{i}</li>" for i in rendered if i)
+        content = f"<ul>{lis}</ul>" if lis else '<p class=muted>None stated.</p>'
+        return f'<div class=part><div class=ph>{icon} {title}</div>{content}</div>'
+
+    answer = item(r.get("answer_template", r.get("answer", "")))
+    evidence = (block("How we know", r["how_we_know"], "🔎") if "how_we_know" in r else
+                section("How we know", [citation(fid, f'{fs[fid].get("label", fid)}: {figure(fid)}')
+                                        for fid in dict.fromkeys(figures) if fid in fs], "🔎"))
+    assumptions = block("Assumptions", r.get("assumptions", []), "📐")
+    limitations = block("What the records can't establish", r.get("cannot_establish", []), "⚠️")
+    question = item(r.get("fiona_question", r.get("question_for_fiona", ""))) or "None stated."
+
+    panels = []
+    while len(panels) < len(calculations):
+        fid, anchor = list(calculations.items())[len(panels)]
+        derived = ledger[fid]
+        inputs = "".join(f'<li>{citation(i, f"{i}: {figure(i)}" if i in fs else i)}</li>'
+                         for i in derived.get("input_ids", []))
+        input_list = f"<p>Inputs:</p><ul>{inputs}</ul>" if inputs else ""
+        refs = derived.get("sources", [])
+        panels.append(f'<section class="part calculation" id="{anchor}"><h3>How we got this</h3>'
+                      f'<p>{esc(figure(fid))} · Operation: {esc(derived["op"])}</p>'
+                      f'{input_list}{sources_links(refs, limit=len(refs))}<p><a href="#ask">Back to answer</a></p></section>')
+
+    label = r.get("label")
+    if not label:
+        if r.get("rejected"):
+            reason = "the model draft did not pass figure verification."
+        elif r.get("source") == "claude":
+            reason = "the tool-call count was not provided."
+        else:
+            reason = "no verified Claude response was provided."
+        label = f"Claude unavailable: {reason}"
+    check = "check warn" if label.startswith("Claude unavailable:") else "check"
     tone = " refused" if r.get("refused") else ""
-    return (f'<div class="answer{tone}"><div class=ph>Answer</div><p class=big>{item(r["answer"])}</p>'
-            + block("How we know", r["how_we_know"], "🔎") + block("Assumptions", r["assumptions"], "📐")
-            + block("What the records can't establish", r["cannot_establish"], "⚠️")
-            + (f'<div class="part fiona"><div class=ph>❓ Question for Fiona</div><p>{item(r["question_for_fiona"])}</p></div>' if r["question_for_fiona"]["text"] else "")
-            + f'{check} <span class=muted>· {esc(r["source"])}</span></div>')
+    return (f'<div class="answer{tone}"><div class=ph>Answer</div><p class=big>{answer}</p>'
+            f'{evidence}{assumptions}{limitations}<div class="part fiona"><div class=ph>❓ Question for Fiona</div>'
+            f'<p>{question}</p></div><p class="{check}">{esc(label)}</p>{"".join(panels)}</div>')
 
 
 def briefing_page(query):
