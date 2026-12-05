@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
 MODEL = os.environ.get("NARRATOR_MODEL", "claude-sonnet-5-5")
 MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
-PLACEHOLDER = re.compile(r"\{fact:([^}]+)\}")
+PLACEHOLDER = re.compile(r"\{fact:([^}|]+)(\|k)?\}")
 NUMBER = re.compile(r"(?<![\w.\-/])-?£?\d[\d,]*(?:\.\d+)?%?(?![\w])")
+K_NUMBER = re.compile(r"(?<![\w.\-/])-?£?\d[\d,]*(?:\.\d+)?k(?![\w])")  # short £k references
 DATE = re.compile(rf"\b\d{{4}}-\d{{2}}-\d{{2}}\b|\b\d{{1,2}} (?:{MONTHS})[a-z]*(?: \d{{4}})?\b|\b(?:{MONTHS})[a-z]* \d{{4}}\b")
 
 
@@ -58,6 +59,16 @@ def fmt(fact):
     return f"{shown} {unit}".strip()
 
 
+def fmt_k(fact):
+    """Short reference form for prose: £9.3k (exact value stays in the source drawer)."""
+    value = fact["value"]
+    if fact.get("unit") == "GBP" and is_number(value) and abs(value) >= 1000:
+        return f"£{abs(value) / 1000:,.1f}k"
+    if fact.get("unit") == "GBP" and is_number(value):
+        return f"£{abs(value):,.0f}"
+    return fmt(fact)
+
+
 def fill(template, facts):
     """Replace {fact:id} with the formatted fact value. Returns (text, cited ids)."""
     cited = []
@@ -65,11 +76,13 @@ def fill(template, facts):
     def sub(match):
         fact = facts[match[1]]
         cited.append(match[1])
-        return fmt(fact)
+        return fmt_k(fact) if match[2] else fmt(fact)
     return PLACEHOLDER.sub(sub, template), cited
 
 
 def _norm(token):
+    if token.endswith("k"):
+        return None
     return round(abs(float(token.replace("£", "").replace(",", "").rstrip("%"))), 2)
 
 
@@ -92,13 +105,23 @@ def validate(text, facts, ledger=None):
     derived_numbers = {_decimal_token(tok) for entry in derived
                        if isinstance(entry["value"], Decimal) or is_number(entry["value"])
                        for tok in NUMBER.findall(fmt(entry))}
+    short = {fmt_k(f).lstrip("£") for f in facts.values() if f.get("unit") == "GBP" and is_number(f["value"])}
     stripped = DATE.sub(" ", text)
-    return [tok for tok in NUMBER.findall(stripped)
-            if _decimal_token(tok) not in derived_numbers and _norm(tok) not in allowed]
+    out = []
+    for tok in K_NUMBER.findall(stripped):
+        if tok.lstrip("-").lstrip("£") not in short:
+            out.append(tok)
+    for tok in NUMBER.findall(stripped):
+        bare = tok.lstrip("-").lstrip("£")
+        if bare in short and "." not in bare and "," in bare:
+            continue
+        if _decimal_token(tok) not in derived_numbers and _norm(tok) not in allowed:
+            out.append(tok)
+    return out
 
 
 def _decimal_token(token):
-    return Decimal(token.replace("£", "").replace(",", "").rstrip("%"))
+    return Decimal(token.replace("£", "").replace(",", "").rstrip("%").rstrip("k") or "0")
 
 
 def _month_name(period):
@@ -149,6 +172,43 @@ def briefing(facts):
         text, cited = fill(p, facts)
         out.append({"text": text, "facts": cited})
     return out
+
+
+def briefing_cards(facts):
+    """Maya's briefing as problems first: a headline, three cards, one next step. Numbers are short references."""
+    from agent.ask import derived_bridge
+    facts.update(derived_bridge(facts))
+    need = ["cash_bridge.movement", "derived.green_coffee", "derived.debtors", "cash_bridge.total.one-offs"]
+    if any(k not in facts for k in need):
+        return None
+    overdue = sorted((k for k in facts if re.fullmatch(r"receivables\.[a-z_]+\.\d{4}-\d{2}-\d{2}\.overdue", k)
+                      and is_number(facts[k]["value"]) and facts[k]["value"] > 0), key=lambda k: -facts[k]["value"])
+    cards = [
+        ("🫘", "You pay for beans before cafés pay you",
+         ["Green coffee is paid for weeks before the roasted coffee is sold and paid for.",
+          "The more you grow, the more cash sits in beans: {fact:derived.green_coffee|k} this quarter."],
+         ["derived.green_coffee"]),
+        ("🧾", "Cafés are paying you later",
+         ["Invoices went out faster than cafés paid them, so cash is stuck with customers ({fact:derived.debtors|k})."]
+         + ([f"{facts[overdue[0]]['label'].split(':')[0]} and {facts[overdue[1]]['label'].split(':')[0]} are the furthest behind."]
+            if len(overdue) >= 2 else []),
+         ["derived.debtors"]),
+        ("⚙️", "Three one-off costs that won't repeat",
+         ["The espresso grinder, a year of insurance paid upfront, and last quarter's VAT bill.",
+          "Together {fact:cash_bridge.total.one-offs|k}. These are not a sign the business is losing money."],
+         ["cash_bridge.total.one-offs"]),
+    ]
+    out = []
+    for icon, title, lines, ids in cards:
+        filled = [fill(line, facts)[0] for line in lines]
+        out.append({"icon": icon, "title": title, "lines": filled, "facts": ids})
+    action = None
+    if overdue:
+        text, cited = fill(f"Ask Fiona to confirm the overdue invoices, then chase {facts[overdue[0]]['label'].split(':')[0]} first "
+                           f"({{fact:{overdue[0]}|k}} overdue).", facts)
+        action = {"text": text, "facts": cited}
+    head, cited = fill("Sales are growing, but your bank is shrinking: down {fact:cash_bridge.movement|k} since the end of August.", facts)
+    return {"headline": {"text": head, "facts": cited}, "cards": out, "action": action}
 
 
 INTENTS = [

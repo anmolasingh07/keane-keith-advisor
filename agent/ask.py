@@ -495,7 +495,7 @@ def _fill(parts, facts, ledger=None):
         for item in ([items] if single else items):
             if not item or not item.get("text"):
                 continue
-            cited = list(item.get("facts", [])) + narrator.PLACEHOLDER.findall(item["text"])
+            cited = list(item.get("facts", [])) + [m[1] for m in narrator.PLACEHOLDER.finditer(item["text"])]
             text, _ = narrator.fill(item["text"], facts)
             filled.append({"text": text, "facts": list(dict.fromkeys(c for c in cited if c in facts))})
         out[name] = (filled[0] if filled else {"text": "", "facts": []}) if single else filled

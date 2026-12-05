@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
 esc = lambda v: html.escape(str(v), quote=True)  # noqa: E731
 _lock = threading.Lock()
+_who = threading.local()  # demo login: "maya", "fiona" or None (tests and direct calls see everything)
+USERS = {"maya": ("Maya Fernandes", "Owner · Larkhall Coffee", "/"), "fiona": ("Fiona", "Accountant · Keane & Keith", "/fiona")}
 
 # Flags Fiona should see first, in this order (matched on key or title).
 FIRST = [r"vat-estimate", r"bank change|bank details", r"embedded instructions", r"lcr-1247", r"okonjo", r"stripe dispute"]
@@ -129,6 +131,18 @@ button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;colo
 .part.fiona p{margin:4px 0 8px;font-weight:500}
 .calculation:not(:target){display:none}
 .calculation:target{scroll-margin-top:80px}
+.pcards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.pcard{border:1px solid var(--line);border-radius:14px;padding:16px 18px;background:#fcfbf9}
+.pcard .pi{font-size:22px} .pcard h3{font-size:16px;margin:6px 0 8px} .pcard ul{margin:0;padding-left:18px} .pcard li{font-size:14px;margin:4px 0;color:#44403c}
+.action{margin-top:16px;padding:12px 16px;border-radius:12px;background:var(--warnbg);color:#5c3d00;font-size:14.5px}
+.action b{margin-right:6px}
+@media(max-width:800px){.pcards{grid-template-columns:1fr}}
+.user{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600}
+.login{max-width:760px;margin:60px auto;text-align:center} .who2{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:28px}
+.acct{display:block;text-align:left;background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px;text-decoration:none;color:inherit;transition:.15s}
+.acct:hover{border-color:var(--brand2);transform:translateY(-2px);box-shadow:0 6px 18px #0000000f}
+.acct .av{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;font-size:18px}
+.acct h3{margin:14px 0 2px;font-size:18px} .acct ul{padding-left:18px;color:var(--muted);font-size:14px;margin:12px 0 16px}
 .flag{border-left:4px solid #d6d3d1} .flag.Hold{border-left-color:var(--bad)} .flag.top{border-left-color:var(--brand2)}
 .flag.accepted{border-left-color:var(--good);opacity:.85} .flag.rejected{opacity:.55}
 .flag h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -159,22 +173,29 @@ NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), (
 def page(path, title, body):
     pending = sum(status(f["key"]) == "pending" for f in narrator.load_flags(OUT))
     links, who = [], None
+    me = getattr(_who, "role", None)
     for h, t, role in NAV:
-        if role != who:
+        if me and role != me:
+            continue
+        if role != who and not me:
             links.append(f'<span class=who>{"Maya · owner" if role == "maya" else "Fiona · accountant"}</span>')
             who = role
         badge = f' <span class=badge>{pending}</span>' if h == "/fiona" and pending else ""
         links.append(f'<a class="t{" on" if h == path else ""}" href="{h}">{t}{badge}</a>')
     return (f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<title>{esc(title)} · Larkhall Advisor</title><style>{CSS}</style>"
-            f"<header><div class=nav><a class=logo href='/'><i></i>Larkhall Advisor</a>{''.join(links)}</div></header>"
+            f"<header><div class=nav><a class=logo href='{USERS[me][2] if me else '/'}'><i></i>Larkhall Advisor</a>{''.join(links)}"
+            + (f"<span style='margin-left:auto' class=user>{esc(USERS[me][0])} <span class=muted>· demo</span> "
+               f"<a class='t' href='/logout'>Switch user</a></span>" if me else "") + "</div></header>"
             f"<main>{body}</main></html>")
 
 
 def linkify(text, cited, fs):
     """Turn each cited fact's formatted value in the text into a link to its source drawer."""
-    for fid in sorted(set(cited), key=lambda i: -len(narrator.fmt(fs[i]))):
-        shown = narrator.fmt(fs[fid])
+    for fid, shown in sorted({(i, f(fs[i])) for i in set(cited) for f in (narrator.fmt, narrator.fmt_k)},
+                             key=lambda x: -len(x[1])):
+        if esc(shown) not in text or f'>{esc(shown)}</a>' in text:
+            continue
         text = text.replace(esc(shown), f'<a class=n href="/fact?id={quote(fid)}" title="{esc(fs[fid]["label"])}">'
                                          f'{esc(shown)}</a>', 1)
     return text
@@ -184,7 +205,7 @@ STEPS = [("Operating profit", ["operating_profit"]), ("Cafés paying later", ["d
          ("Stripe and market settlement", ["settlement"]), ("Suppliers and payroll timing", ["creditors"]),
          ("VAT", ["vat_accrual", "vat_paid"]), ("Green coffee bought ahead", ["green_coffee"]),
          ("FX and transfer fees", ["fx", "transfer_fees"]), ("Card spend timing", ["card"]),
-         ("Espresso grinder", ["capital_spend"]), ("Loan repayments", ["loan_interest", "loan_capital"]),
+         ("Espresso grinder (ex-VAT)", ["capital_spend"]), ("Loan repayments", ["loan_interest", "loan_capital"]),
          ("Items for Fiona to explain", ["london_direct_card", "okonjo_transfer", "market_float"])]
 
 
@@ -391,11 +412,18 @@ def briefing_page(query):
             kpi(fs, "cash_bridge.closing", "Bank balance, 30 Nov", "From £30,078.71 on 31 Aug" if "cash_bridge.opening" in fs else ""),
             kpi(fs, "cash_bridge.payments.green-coffee", "Paid for green coffee", "Biggest outflow, paid before cafés pay you"),
             '</div>']
+    story = narrator.briefing_cards(fs)
+    if story:
+        cards = "".join(
+            f'<div class=pcard><div class=pi>{c["icon"]}</div><h3>{esc(c["title"])}</h3><ul>'
+            + "".join(f"<li>{linkify(esc(line), c['facts'], fs)}</li>" for line in c["lines"]) + "</ul></div>"
+            for c in story["cards"])
+        action = (f'<div class=action><b>Next step</b> {linkify(esc(story["action"]["text"]), story["action"]["facts"], fs)}</div>'
+                  if story["action"] else "")
+        body.append('<div class="card story"><div class=eyebrow>Where the cash went</div>'
+                    f'<h2 style="margin:6px 0 16px">{linkify(esc(story["headline"]["text"]), story["headline"]["facts"], fs)}</h2>'
+                    f'<div class=pcards>{cards}</div>{action}</div>')
     body.append(waterfall_html(fs))
-    body.append('<div class="card story"><div class=eyebrow>The story</div><h2 style="margin:6px 0 12px">What happened this quarter</h2>')
-    for p in paras:
-        body.append(f'<p>{linkify(esc(p["text"]), p["facts"], fs)}</p>')
-    body.append("</div>")
     body.append(ask_box("/", query, "owner", QUESTIONS))
     ok = [f for f in flags() if status(f["key"]) == "accepted"]
     body.append(f'<h2>Checked by Fiona, your accountant</h2>')
@@ -488,6 +516,17 @@ def fiona_page(query):
     return page("/fiona", "Approvals", "".join(body))
 
 
+def _paid_after_low(live):
+    """True when Steamline's first payment lands after the forecast's lowest balance."""
+    from datetime import date, timedelta
+    try:
+        first = date.fromisoformat(live["scenario.assumption.launch"]["value"]) + timedelta(
+            days=int(live["scenario.assumption.customer_terms"]["value"]))
+        return first > date.fromisoformat(live["scenario.steamline.lowest_date"]["value"])
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def steamline_page(query):
     fs = facts()
     base = {k: fs[k] for k in fs if k.startswith("scenario.")}
@@ -517,6 +556,13 @@ def steamline_page(query):
                    f'You would need {esc(v("scenario.steamline.extra_working_capital"))} of extra working capital.</div>')
     else:
         verdict = '<div class="verdict good">With these terms the bank stays above the minimum cash buffer.</div>'
+    be = live.get("scenario.break_even_price", {}).get("value")
+    if be is not None and float(price) < be:
+        verdict += (f'<div class="verdict bad">At £{float(price):,.2f}/kg the price is below the {esc(v("scenario.break_even_price"))} '
+                    'break-even, so every kg loses money even before overheads.</div>')
+    elif _paid_after_low(live):
+        verdict += ('<p class=muted>Steamline pays after the forecast\'s lowest point, so price changes the profit but not the '
+                    'lowest balance. Shorter payment terms or lower volume move the cash.</p>')
     weeks = sorted({m[1] for k in live if (m := re.match(r"scenario\.steamline\.week_(\d+)\.closing", k))})
     buffer = live.get("scenario.assumption.cash_buffer", {}).get("value", 0)
     vals = [(live.get(f"scenario.baseline.week_{w}.closing", {}).get("value", 0), live[f"scenario.steamline.week_{w}.closing"]["value"]) for w in weeks]
@@ -592,6 +638,22 @@ def facts_page(query):
     return page("/facts", "Facts", f'<div class=eyebrow>Engine output</div><h1>Facts ({len(fs)})</h1><div class=card><table><tr><th>id</th><th>label</th><th>value</th><th>sources</th></tr>{rows}</table></div>')
 
 
+def login_page(query):
+    def card(key, color, bullets):
+        name, role, _ = USERS[key]
+        lis = "".join(f"<li>{b}</li>" for b in bullets)
+        return (f'<a class=acct href="/login?as={key}"><div class=av style="background:{color}">{name[0]}</div>'
+                f'<h3>{esc(name)}</h3><div class=muted>{esc(role)}</div><ul>{lis}</ul><span class=btn>Sign in as {esc(name.split()[0])}</span></a>')
+    return ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>Sign in · Larkhall Advisor</title><style>{CSS}</style><main><div class=login>"
+            "<div class=logo style='justify-content:center;font-size:20px'><i></i>Larkhall Advisor</div>"
+            "<h1 style='margin-top:22px'>Who's signing in?</h1><p class=sub>Your finance manager, supervised by your accountant.</p>"
+            "<div class=who2>"
+            + card("maya", "linear-gradient(135deg,#8a4b22,#c9884a)", ["Monday briefing", "Ask about your business", "Steamline what-if"])
+            + card("fiona", "linear-gradient(135deg,#2f5d50,#5c9a85)", ["Approval queue", "Ask in accountant mode", "What changed this week"])
+            + "</div><p class=muted style='margin-top:26px'>Demo sign-in: no password or real accounts.</p></div></main></html>")
+
+
 ROUTES = {"/": briefing_page, "/fact": fact_page, "/source": source_page, "/fiona": fiona_page,
           "/steamline": steamline_page, "/changes": changes_page, "/facts": facts_page}
 
@@ -618,9 +680,25 @@ class Handler(BaseHTTPRequestHandler):
             kind = "application/pdf" if path.suffix.lower() == ".pdf" else "text/plain; charset=utf-8" if path.suffix.lower() in (
                 ".csv", ".txt", ".eml", ".xml", ".md", ".json") else "application/octet-stream"
             return self.send(path.read_bytes(), kind, extra={"Content-Disposition": f'inline; filename="{path.name}"'})
+        if parts.path == "/favicon.ico":
+            icon = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" '
+                    'fill="#8a4b22"/></svg>')
+            return self.send(icon, "image/svg+xml")
         if parts.path in ("/ask", "/api/ask"):
             r = ask.answer(query.get("q", query.get("question", "")), "accountant" if query.get("mode") == "accountant" else "owner")
             return self.send(json.dumps(r, default=str), "application/json")
+        if parts.path == "/login":
+            if query.get("as") in USERS:
+                return self.send("", code=HTTPStatus.SEE_OTHER, extra={
+                    "Location": USERS[query["as"]][2], "Set-Cookie": f"demo_user={query['as']}; Path=/; SameSite=Lax"})
+            return self.send(login_page(query))
+        if parts.path == "/logout":
+            return self.send("", code=HTTPStatus.SEE_OTHER, extra={
+                "Location": "/login", "Set-Cookie": "demo_user=; Path=/; Max-Age=0"})
+        role = re.search(r"(?:^|;\s*)demo_user=(maya|fiona)", self.headers.get("Cookie", ""))
+        _who.role = role[1] if role else None
+        if not _who.role and parts.path in ROUTES:
+            return self.send("", code=HTTPStatus.SEE_OTHER, extra={"Location": "/login"})
         handler = ROUTES.get(parts.path)
         body = handler(query) if handler else None
         if body is None:
