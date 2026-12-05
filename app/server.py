@@ -385,6 +385,7 @@ def render_answer(r):
                                         for fid in dict.fromkeys(figures) if fid in fs], "🔎"))
     assumptions = block("Assumptions", r.get("assumptions", []), "📐")
     limitations = block("What the records can't establish", r.get("cannot_establish", []), "⚠️")
+    from_web = block("From the web (not verified against your records)", r.get("from_the_web", []), "🌐")
     question = item(r.get("fiona_question", r.get("question_for_fiona", ""))) or "None stated."
 
     panels = []
@@ -411,7 +412,7 @@ def render_answer(r):
     check = "check warn" if label.partition(":")[0].endswith(" unavailable") else "check"
     tone = " refused" if r.get("refused") else ""
     return (f'<div class="answer{tone}"><div class=ph>Answer</div><p class=big>{answer}</p>'
-            f'{evidence}{assumptions}{limitations}<div class="part fiona"><div class=ph>❓ Question for Fiona</div>'
+            f'{from_web}{evidence}{assumptions}{limitations}<div class="part fiona"><div class=ph>❓ Question for Fiona</div>'
             f'<p>{question}</p></div><p class="{check}">{esc(label)}</p>{"".join(panels)}</div>')
 
 
@@ -453,7 +454,9 @@ def briefing_page(query):
 
 
 def sources_links(refs, limit=8):
-    links = " ".join(f'<a class=n href="/source?ref={quote(r)}">{esc(r[:8])}</a>' for r in refs[:limit])
+    links = " ".join(f'<a class=n href="{esc(r)}" target=_blank rel="noopener noreferrer">web: {esc(urlsplit(r).netloc)}</a>'
+                     if r.startswith(("https://", "http://")) else
+                     f'<a class=n href="/source?ref={quote(r)}">{esc(r[:8])}</a>' for r in refs[:limit])
     more = f' <span class=muted>+{len(refs) - limit} more</span>' if len(refs) > limit else ""
     return f'<p class=muted>Sources: {links}{more}</p>' if refs else ""
 
