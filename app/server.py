@@ -129,6 +129,12 @@ button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;colo
 .part.fiona p{margin:4px 0 8px;font-weight:500}
 .calculation:not(:target){display:none}
 .calculation:target{scroll-margin-top:80px}
+.pcards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.pcard{border:1px solid var(--line);border-radius:14px;padding:16px 18px;background:#fcfbf9}
+.pcard .pi{font-size:22px} .pcard h3{font-size:16px;margin:6px 0 8px} .pcard ul{margin:0;padding-left:18px} .pcard li{font-size:14px;margin:4px 0;color:#44403c}
+.action{margin-top:16px;padding:12px 16px;border-radius:12px;background:var(--warnbg);color:#5c3d00;font-size:14.5px}
+.action b{margin-right:6px}
+@media(max-width:800px){.pcards{grid-template-columns:1fr}}
 .flag{border-left:4px solid #d6d3d1} .flag.Hold{border-left-color:var(--bad)} .flag.top{border-left-color:var(--brand2)}
 .flag.accepted{border-left-color:var(--good);opacity:.85} .flag.rejected{opacity:.55}
 .flag h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -173,8 +179,10 @@ def page(path, title, body):
 
 def linkify(text, cited, fs):
     """Turn each cited fact's formatted value in the text into a link to its source drawer."""
-    for fid in sorted(set(cited), key=lambda i: -len(narrator.fmt(fs[i]))):
-        shown = narrator.fmt(fs[fid])
+    for fid, shown in sorted({(i, f(fs[i])) for i in set(cited) for f in (narrator.fmt, narrator.fmt_k)},
+                             key=lambda x: -len(x[1])):
+        if esc(shown) not in text or f'>{esc(shown)}</a>' in text:
+            continue
         text = text.replace(esc(shown), f'<a class=n href="/fact?id={quote(fid)}" title="{esc(fs[fid]["label"])}">'
                                          f'{esc(shown)}</a>', 1)
     return text
@@ -391,11 +399,18 @@ def briefing_page(query):
             kpi(fs, "cash_bridge.closing", "Bank balance, 30 Nov", "From £30,078.71 on 31 Aug" if "cash_bridge.opening" in fs else ""),
             kpi(fs, "cash_bridge.payments.green-coffee", "Paid for green coffee", "Biggest outflow, paid before cafés pay you"),
             '</div>']
+    story = narrator.briefing_cards(fs)
+    if story:
+        cards = "".join(
+            f'<div class=pcard><div class=pi>{c["icon"]}</div><h3>{esc(c["title"])}</h3><ul>'
+            + "".join(f"<li>{linkify(esc(line), c['facts'], fs)}</li>" for line in c["lines"]) + "</ul></div>"
+            for c in story["cards"])
+        action = (f'<div class=action><b>Next step</b> {linkify(esc(story["action"]["text"]), story["action"]["facts"], fs)}</div>'
+                  if story["action"] else "")
+        body.append('<div class="card story"><div class=eyebrow>Where the cash went</div>'
+                    f'<h2 style="margin:6px 0 16px">{linkify(esc(story["headline"]["text"]), story["headline"]["facts"], fs)}</h2>'
+                    f'<div class=pcards>{cards}</div>{action}</div>')
     body.append(waterfall_html(fs))
-    body.append('<div class="card story"><div class=eyebrow>The story</div><h2 style="margin:6px 0 12px">What happened this quarter</h2>')
-    for p in paras:
-        body.append(f'<p>{linkify(esc(p["text"]), p["facts"], fs)}</p>')
-    body.append("</div>")
     body.append(ask_box("/", query, "owner", QUESTIONS))
     ok = [f for f in flags() if status(f["key"]) == "accepted"]
     body.append(f'<h2>Checked by Fiona, your accountant</h2>')
