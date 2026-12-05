@@ -1,0 +1,126 @@
+import csv
+import json
+import re
+import shutil
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from app import Handler, Workspace
+from close import Close, D, boxes
+
+
+DATA = Path(__file__).resolve().parent / "data"
+
+
+class ReconciliationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.worked = Close(DATA, "worked")
+        cls.draft = Close(DATA, "open")
+
+    def test_worked_vat_return_and_raw_output(self):
+        keys = ("vatDueSales", "vatDueAcquisitions", "totalVatDue", "vatReclaimedCurrPeriod", "netVatDue",
+                "totalValueSalesExVAT", "totalValuePurchasesExVAT", "totalValueGoodsSuppliedExVAT",
+                "totalAcquisitionsExVAT")
+        report = json.loads((DATA / "firm/hmrc-api/vat-return-26A2-larkhall.json").read_text(), parse_float=D)
+        expected = [report[key] for key in keys]
+        self.assertEqual(boxes(self.worked.control_entries), expected)
+        for box in (1, 2, 3, 6, 8, 9):
+            self.assertEqual(self.worked.return_boxes[box - 1], expected[box - 1])
+        self.assertEqual(self.worked.return_boxes[3] - expected[3], D("-249.27"))
+
+    def test_worked_payout_provenance_and_quarter_boundary(self):
+        payout = next(item for item in self.worked.payouts if item["id"] == "po_1TmLk20260703a")
+        self.assertEqual([payout[k] for k in ("sales", "refunds", "fees", "net")],
+                         [D("1920"), D("-45"), D("36.40"), D("1838.60")])
+        bank = self.worked.records[payout["bank"]]
+        self.assertTrue(bank[0].endswith("bank/2026-07.csv"))
+        self.assertIn("1838.60", bank[2])
+        self.assertEqual(len(payout["rows"]), 39)
+        self.assertEqual(self.worked.records[payout["rows"][0][1]][1], "row 2")
+        market = next(row for row in self.worked.entries[1] if "2026-08-29" in row["label"])
+        self.assertTrue(self.worked.records[market["refs"][-1]][0].endswith("bank/2026-09.csv"))
+
+    def test_open_return_and_provenance(self):
+        self.assertEqual(self.draft.return_boxes, list(map(D, (
+            "2548.58", "0", "2548.58", "3873.20", "1324.62", "111290", "80484", "0", "0"
+        ))))
+        self.assertEqual(len(self.draft.payouts), 13)
+        self.assertTrue(all(item["bank"] for item in self.draft.payouts))
+        for box in (1, 4, 6, 7):
+            self.assertTrue(all(row["refs"] and all(ref in self.draft.records for ref in row["refs"])
+                                for row in self.draft.entries[box]))
+        self.assertIn("Supplier bank change on hold", {row["title"] for row in self.draft.issues.values()})
+
+    def test_this_week_intake_and_unmatched_payout(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            shutil.copytree(DATA, data)
+            week = data / "this-week/larkhall"
+            with (week / "new layout.csv").open("w") as output:
+                output.write("Mystery,Column\n123,456\n")
+            with (week / "merchant December.csv").open("w", newline="") as output:
+                writer = csv.writer(output)
+                writer.writerow(("Automatic Payout ID", "Automatic Payout Effective At", "Balance Transaction Id",
+                                 "Created", "Currency", "Description", "Fee", "Gross", "Net", "Reporting Category"))
+                writer.writerow(("po_test", "2026-12-04", "tx_test", "2026-11-30", "GBP", "Coffee", "1", "42", "41", "charge"))
+            result = Close(data, "open")
+            payout = next(p for p in result.payouts if p["id"] == "po_test")
+            self.assertIsNone(payout["bank"])
+            self.assertEqual(payout["net"], D("41"))
+            titles = {item["title"] for item in result.issues.values()}
+            self.assertTrue({"Unknown CSV layout", "Unmatched Stripe payout", "Unparsed attachment"} <= titles)
+            cash = next(item for item in result.issues.values() if item["title"] == "Market cash withdrawal")
+            self.assertIn("stall change float", cash["detail"])
+            self.assertTrue(any("transcripts/" in result.records[ref][0] for ref in cash["refs"]))
+
+    def test_review_persists_and_only_explicit_acceptance_posts_invoice(self):
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / "reviews.sqlite3"
+            workspace = Workspace(DATA, db)
+            workspace.cache["open"] = self.draft
+            issue = next(i for i in self.draft.issues.values() if "embedded instructions" in i["title"])
+            self.assertEqual(issue["decision"], "pending")
+            self.assertTrue(workspace.decide("open", issue["key"], "accepted"))
+            accepted = Workspace(DATA, db).get("open")
+            self.assertEqual(accepted.issues[issue["key"]]["decision"], "accepted")
+            self.assertEqual(accepted.return_boxes[3], self.draft.return_boxes[3] + D("53"))
+            self.assertEqual(accepted.return_boxes[6], self.draft.return_boxes[6] + D("265"))
+            self.assertTrue(workspace.decide("open", issue["key"], "rejected"))
+            self.assertEqual(Workspace(DATA, db).get("open").return_boxes, self.draft.return_boxes)
+
+    def test_http_vat_source_and_review(self):
+        with TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            server.workspace = Workspace(DATA, Path(tmp) / "review.sqlite3")
+            server.workspace.cache["open"] = self.draft
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            def get(path):
+                with urlopen(base + path, timeout=15) as response:
+                    return response.read().decode()
+            try:
+                self.assertIn("£1,324.62", get("/"))
+                box = get("/?view=box&n=1")
+                self.assertIn("Box 1 · £2,548.58", box)
+                ref = re.search(r"view=source&amp;ref=([a-z0-9]+)", box)[1]
+                self.assertIn("Download original", get(f"/?view=source&ref={ref}"))
+                review = get("/?view=review")
+                self.assertIn("Invoice contains embedded instructions", review)
+                token = re.search('name="token" value="([^"]+)"', review)[1]
+                issue = re.search('name="issue" value="([^"]+)"', review)[1]
+                form = urlencode(dict(token=token, issue=issue, period="open", decision="rejected")).encode()
+                with urlopen(Request(base + "/decision", data=form), timeout=15) as response:
+                    self.assertIn("Rejected", response.read().decode())
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+if __name__ == "__main__":
+    unittest.main()
