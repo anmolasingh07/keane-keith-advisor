@@ -11,8 +11,8 @@ from datetime import date, timedelta
 
 from app.charts import daily_balance, dated_bank_lines, esc, fact_href, gbp, num, ticks
 
-C = ["#1aa7d9", "#c99317", "#b066f2", "#1fa877"]
-RED, WARM, GRIDC, AX = "#f26b6b", "#e0714f", "rgba(255,255,255,.10)", "#a9a7cf"
+C = ["#3d3a35", "#c9a27a", "#a39e94", "#e2552d"]  # ink, sand, stone, one orange accent
+RED, WARM, GRIDC, AX = "#e2552d", "#e2552d", "#ebe8e0", "#8d8980"
 MONTHS = [("2026-09", "Sep"), ("2026-10", "Oct"), ("2026-11", "Nov")]
 OUT_GROUPS = [("Green coffee", ("Green suppliers", "Transfer fees")), ("Staff", ("Payroll",)),
               ("Running costs", ("Suppliers", "Direct expenses", "Debit card", "Card settlement"))]
@@ -79,7 +79,7 @@ def line_chart(xlabels, series, W=420, H=210, fmt=k, area=False, tip_fmt=None, e
             for i, v in enumerate(vs):
                 tip = (tip_fmt or (lambda i, v, name=name: f"{xlabels[i]} · {name}: {gbp(v)}"))(i, v)
                 out.append(tipg(tip, f'<rect x="{sx(i) - 14:.1f}" y="{sy(v) - 14:.1f}" width=28 height=28 fill=transparent />'
-                                     f'<circle cx="{sx(i):.1f}" cy="{sy(v):.1f}" r=4.5 fill="{col}" stroke="#28264f" stroke-width=2 />',
+                                     f'<circle cx="{sx(i):.1f}" cy="{sy(v):.1f}" r=4.5 fill="{col}" stroke="#fff" stroke-width=2 />',
                                 fact_href([ids[i]]) if ids and ids[i] else None))
         if len(series) > 1:
             out.append(f'<text x="{sx(n - 1) + 10:.1f}" y="{sy(vs[-1]) + 4:.1f}" class=lab style="fill:{col}">{esc(k(vs[-1]))}</text>')
@@ -225,7 +225,7 @@ def dashboard(fs, records, rates):
                            tip_fmt=lambda i, v: f"{ms[i]}: $ {v:.4f} per £ (HMRC)")
         tiles.append(tile("w2", "USD rate",
                           f'<div class=dk-big>{vals[-1]:.2f}</div><div class=dk-sub>$ per £, HMRC {date(int(ms[-1][:4]), int(ms[-1][5:]), 1):%b %Y}</div>'
-                          f'<div class=dk-sub style="color:{RED if chg < 0 else "#7fe0b0"}">{"▼" if chg < 0 else "▲"} {abs(chg):.1%} in 3 months'
+                          f'<div class=dk-sub style="color:{RED if chg < 0 else "#2f6b45"}">{"▼" if chg < 0 else "▲"} {abs(chg):.1%} in 3 months'
                           f'{" · green coffee costs more" if chg < 0 else ""}</div>{chart}'))
 
     # Sales by channel
@@ -276,34 +276,33 @@ def dashboard(fs, records, rates):
 
 
 CSS = """
-main:has(.dash){max-width:1440px}
-.dash{--bg:#1d1b3f;--tile:#28264f;--ink:#f4f3ff;--mut:#a9a7cf;background:var(--bg);color:var(--ink);border-radius:18px;padding:22px;margin:-8px 0 24px}
+.dash{--tile:#fff;--ink:#151412;--mut:#6b6862;color:var(--ink);padding:0;margin:0 0 24px}
 .dash .dhead{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:0 4px 16px}
-.dash h1{margin:0;font-size:28px;color:#fff;letter-spacing:-.01em}.dash .dhead p{margin:4px 0 0;color:var(--mut);font-size:14px}
+.dash h1{margin:0}.dash .dhead p{margin:4px 0 0;color:var(--mut);font-size:14px}
 .dash .hint{font-size:13px}
 .tiles{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}
-.tile{background:var(--tile);border-radius:14px;padding:18px 20px;min-width:0;position:relative;display:flex;flex-direction:column}
+.tile{background:var(--tile);border:1px solid var(--line);border-radius:20px;padding:18px 20px;min-width:0;position:relative;display:flex;flex-direction:column}
 .tile.w2{grid-column:span 2}.tile.w4{grid-column:span 4}.tile.w6{grid-column:span 6}
 @media(max-width:1180px){.tile.w2{grid-column:span 4}.tile.w4{grid-column:span 6}.tile.w6{grid-column:span 12}}
 @media(max-width:720px){.tile.w2,.tile.w4,.tile.w6{grid-column:span 12}}
 .tile .dk-th{display:flex;justify-content:space-between;align-items:baseline}
-.tile h3{margin:0;font-size:19px;color:#fff;font-weight:700}.tile h4{margin:14px 0 4px;font-size:15px;font-weight:500;color:#e6e5ff}
-.tile .dk-more{font-size:12px;color:var(--mut);text-decoration:none}.tile .dk-more:hover{color:#fff}
-.tile .dk-big{font-size:52px;font-weight:700;line-height:1.05;color:#fff;margin-top:10px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.tile h3{margin:0;font-size:19px;color:var(--ink);font-weight:650;letter-spacing:-.01em}.tile h4{margin:14px 0 4px;font-size:15px;font-weight:500;color:#44403c}
+.tile .dk-more{font-size:12px;color:var(--mut);text-decoration:none}.tile .dk-more:hover{color:var(--brand2)}
+.tile .dk-big{font-size:52px;font-weight:700;line-height:1.05;color:var(--ink);margin-top:10px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .tile .dk-big .dk-cur{font-size:.55em;margin-right:2px}.tile .dk-big .dk-unit{font-size:.6em;margin-left:2px}
 .tile .dk-big .dk-note{font-size:15px;font-weight:500;color:var(--mut);margin-left:10px;letter-spacing:0}
 .tile .dk-sub{color:var(--mut);font-size:14px;margin-top:4px}
 .tile .dk-status{border-radius:10px;padding:6px 14px 12px;margin-top:10px;position:relative}
-.tile .dk-status.good{background:rgba(31,168,119,.14);border:1px solid rgba(31,168,119,.5)}
-.tile .dk-status.warn{background:rgba(242,107,107,.14);border:1px solid rgba(242,107,107,.55)}
-.tile .dk-alert{border-radius:10px;padding:6px 14px 14px;margin-top:auto;position:relative;background:rgba(242,107,107,.14);border:1px solid rgba(242,107,107,.55)}
+.tile .dk-status.good{background:#f6f8f3;border:1px solid #d7e3d3}
+.tile .dk-status.warn{background:#fbf5f2;border:1px solid #f1d5ca}
+.tile .dk-alert{border-radius:10px;padding:6px 14px 14px;margin-top:auto;position:relative;background:#fbf5f2;border:1px solid #f1d5ca}
 .tile .dk-alert .dk-big{font-size:40px}
 .tile .dk-badge{position:absolute;right:-10px;bottom:-10px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:18px;color:#fff;border:3px solid var(--tile)}
-.tile .dk-status.good .dk-badge{background:#1fa877}.tile .dk-status.warn .dk-badge,.tile .dk-alert .dk-badge{background:#e5484d}
-.dk-lg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#e6e5ff;margin:8px 0 2px}
+.tile .dk-status.good .dk-badge{background:#2f6b45}.tile .dk-status.warn .dk-badge,.tile .dk-alert .dk-badge{background:#e2552d}
+.dk-lg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#44403c;margin:8px 0 2px}
 .dk-lg i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
 .ch{width:100%;height:auto;display:block;margin-top:6px;overflow:visible}
-.ch .ax{font-size:12px;fill:#a9a7cf}.ch .lab{font-size:13px;fill:#e6e5ff;font-weight:600}
-.ch .vl{font-size:12.5px;fill:#fff;font-weight:600}.ch .il{font-size:12.5px;fill:#fff;font-weight:700}
-.ch a,.ch [data-tip]{cursor:pointer}.ch [data-tip]:hover rect,.ch [data-tip]:hover circle{filter:brightness(1.2)}
+.ch .ax{font-size:12px;fill:#8d8980}.ch .lab{font-size:13px;fill:#44403c;font-weight:600}
+.ch .vl{font-size:12.5px;fill:#151412;font-weight:600}.ch .il{font-size:12.5px;fill:#fff;font-weight:700}
+.ch a,.ch [data-tip]{cursor:pointer}.ch [data-tip]:hover rect,.ch [data-tip]:hover circle{filter:brightness(1.1)}
 """
