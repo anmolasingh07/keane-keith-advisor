@@ -94,6 +94,9 @@ def _baseline(close, history, start, end):
                 direct_date = first + offset * DAY
                 if direct_date.month != month:
                     continue
+                if title.startswith("TILLPOINT SETTLEMENT"):
+                    market_day = direct_date - ((direct_date.weekday() - calendar.SATURDAY) % 7) * DAY
+                    direct_date = close.business_day(market_day)
             supplier = next((key for key in usd_bills if title.startswith(key)), None)
             if month == start.month and supplier is not None:
                 continue
@@ -189,6 +192,7 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
         history_refs, "Model assumption: copy November's cash lines monthly (including irregular cash other than "
         "the specified substitutions); rent on first business day, salaries on last business day, loan on next "
         "business day from the 15th and PAYE from the 22nd. Move Stripe and market flows by weekday occurrence; "
+        "settle TillPoint on the first working day after the corresponding Saturday market. "
         "other rows keep their day of month, clipped to month end. Dates use the pack bank-holiday calendar "
         "where a business-day rule applies. No separate debtor, VAT refund, or other balance-sheet recovery "
         "is added; the forecast is an illustrative run rate rather than a reconciled forward ledger.")

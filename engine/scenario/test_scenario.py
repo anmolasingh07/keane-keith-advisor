@@ -97,3 +97,15 @@ class ScenarioPackTest(unittest.TestCase):
         self.assertEqual(larger[week]["value"] - expected, D(350) * D("19.50"))
         with self.assertRaises(ValueError):
             build_facts(self.close, Drivers(D("NaN")))
+
+    def test_tillpoint_settlement_rolls_from_bank_holiday_into_next_week(self):
+        ref = next(ref for ref, (name, row, _) in self.close.records.items()
+                   if name == "clients/larkhall/bank/2026-11.csv" and row == "row 51")
+        self.assertEqual(self.close.business_day(date(2026, 12, 26)), date(2026, 12, 29))
+        for case in ("baseline", "steamline"):
+            holiday_week = self.by_id[f"{case}.week_04.receipts"]
+            following_week = self.by_id[f"{case}.week_05.receipts"]
+            self.assertTrue(holiday_week["period"].endswith("2026-12-28"))
+            self.assertTrue(following_week["period"].startswith("2026-12-29"))
+            self.assertNotIn(ref, holiday_week["sources"])
+            self.assertIn(ref, following_week["sources"])
