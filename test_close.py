@@ -103,6 +103,19 @@ class ReconciliationTests(unittest.TestCase):
             self.assertTrue(workspace.decide("open", issue["key"], "rejected"))
             self.assertEqual(Workspace(DATA, db).get("open").return_boxes, self.draft.return_boxes)
 
+    def test_tillpoint_counts_repeat_lines_but_not_repeat_export(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            shutil.copytree(DATA, data)
+            csv_text = ("Date,Time,Category,Item,Net Sales,Transaction ID\n"
+                        + "2026-11-29,12:00,Hot Drinks,Flat White,£60,TP-fixture\n" * 2)
+            for filename in ("till-1.csv", "till-copy.csv"):
+                (data / "this-week/larkhall" / filename).write_text(csv_text, encoding="utf-8")
+            result = Close(data, "open")
+            sale = next(row for row in result.entries[6] if row["label"].endswith("2026-11-29"))
+            self.assertEqual(sale["amount"], D("100"))
+            self.assertEqual(len(sale["refs"]), 2)
+
     def test_http_vat_source_and_review(self):
         with TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
             with patch.dict("os.environ", {"ALLOWED_HOSTS": "preview.example.test"}):

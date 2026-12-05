@@ -104,6 +104,7 @@ class Close:
         incomplete_payouts = set()
         till_rows = {}
         for kind, rows in csv_files:
+            till_occurrences = defaultdict(int)
             for r, ref in rows:
                 try:
                     if kind == "bank":
@@ -123,7 +124,10 @@ class Close:
                         else:
                             self.unique(self.activity, r["balance_transaction_id"], r, ref)
                     elif kind == "till":
-                        self.unique(till_rows, (r["transaction_id"], r.get("item"), r.get("time")), r, ref)
+                        ident = r["transaction_id"]
+                        key = (ident, r.get("item"), r.get("time"))
+                        till_occurrences[key] += 1
+                        self.unique(till_rows, (*key, till_occurrences[key]) if ident else ident, r, ref)
                 except (KeyError, ValueError, ArithmeticError):
                     self.flag("Unreadable row", "This row was excluded. Check the date and amount fields.", [ref])
         self.stripe(payout_rows, incomplete_payouts)
@@ -186,7 +190,7 @@ class Close:
         return None, []
 
     def unique(self, target, key, row, ref):
-        if not key or key == (None, None, None):
+        if not key:
             self.flag("Missing transaction ID", "Cannot deduplicate this row; excluded.", [ref])
         elif key not in target:
             target[key] = (row, ref)
