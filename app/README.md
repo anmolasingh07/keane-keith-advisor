@@ -1,4 +1,4 @@
-# Larkhall Advisor app (agent + app)
+# Moses Advisor app (agent + app)
 
 ```sh
 python -m engine          # writes out/facts.json and out/flags.json from the pack

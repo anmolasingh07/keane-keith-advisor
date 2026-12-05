@@ -1,4 +1,4 @@
-"""Larkhall Advisor app: Maya's briefing, source drawer, Fiona's approvals, Simulation & forecasting with an advisor chat, what changed.
+"""Moses Advisor app: Maya's briefing, source drawer, Fiona's approvals, Simulation & forecasting with an advisor chat, what changed.
 
     python -m engine     # writes out/facts.json and out/flags.json
     python -m app        # http://127.0.0.1:8001
@@ -222,8 +222,8 @@ def page(path, title, body):
         badge = f' <span class=badge>{pending}</span>' if h == "/fiona" and pending else ""
         links.append(f'<a class="t{" on" if h == path else ""}" href="{h}">{t}{badge}</a>')
     return (f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>{esc(title)} · Larkhall Advisor</title><style>{CSS}</style>"
-            f"<header><div class=nav><a class=logo href='{USERS[me][2] if me else '/'}'><i></i>Larkhall Advisor</a>{''.join(links)}"
+            f"<title>{esc(title)} · Moses Advisor</title><style>{CSS}</style>"
+            f"<header><div class=nav><a class=logo href='{USERS[me][2] if me else '/'}'><i></i>Moses Advisor</a>{''.join(links)}"
             + (f"<span style='margin-left:auto' class=user>{esc(USERS[me][0])} <span class=muted>· demo</span> "
                f"<a class='t' href='/logout'>Switch user</a></span>" if me else "") + "</div></header>"
             f"<main>{body}</main></html>")
@@ -989,8 +989,8 @@ def login_page(query):
         return (f'<a class=acct href="/login?as={key}"><div class=av style="background:{color}">{name[0]}</div>'
                 f'<h3>{esc(name)}</h3><div class=muted>{esc(role)}</div><ul>{lis}</ul><span class=btn>Sign in as {esc(name.split()[0])}</span></a>')
     return ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>Sign in · Larkhall Advisor</title><style>{CSS}</style><main><div class=login>"
-            "<div class=logo style='justify-content:center;font-size:20px'><i></i>Larkhall Advisor</div>"
+            f"<title>Sign in · Moses Advisor</title><style>{CSS}</style><main><div class=login>"
+            "<div class=logo style='justify-content:center;font-size:20px'><i></i>Moses Advisor</div>"
             "<h1 style='margin-top:22px'>Who's signing in?</h1><p class=sub>Your finance manager, supervised by your accountant.</p>"
             "<div class=who2>"
             + card("maya", "linear-gradient(135deg,#8a4b22,#c9884a)", ["Monday overview", "Ask about your business", "Simulation & forecasting"])
@@ -1090,5 +1090,5 @@ def main(port=8001):
         watcher.rerun()
     close()
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"Larkhall Advisor on http://127.0.0.1:{port}")
+    print(f"Moses Advisor on http://127.0.0.1:{port}")
     server.serve_forever()

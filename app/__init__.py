@@ -1,4 +1,4 @@
-"""app/ holds the Larkhall Advisor (see app/README.md).
+"""app/ holds the Moses Advisor (see app/README.md).
 
 The repository root also has app.py (the Close workspace), which `import app` would otherwise no longer
 reach. Re-export its names so `from app import Handler, Workspace, ...` keeps working; `python app.py`
