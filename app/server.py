@@ -283,12 +283,16 @@ def ask_box(path, query, mode, questions):
 
 def render_answer(r):
     ledger = r.get("ledger", {})
+    if isinstance(ledger, list):
+        ledger = {row["id"]: row for row in ledger}
     fs = {**facts(), **r.get("facts", {}), **ledger} if ledger or "answer_template" in r else r.get("facts", {})
     figures = r.get("figures", [])
     calculations = {}
 
     def figure(fid):
         fact = fs[fid]
+        if fid in ledger and isinstance(fact["value"], str):
+            fact = {**fact, "value": Decimal(fact["value"])}
         return narrator.fmt(fact)
 
     def citation(fid, text=None):

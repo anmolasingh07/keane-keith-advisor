@@ -61,18 +61,18 @@ class AppTest(unittest.TestCase):
         base = self.facts["cash_bridge.movement"]
         ref = next(r for r in base["sources"] if r in server.close().records)
         value = Decimal(str(base["value"]))
+        total = {"id": "d2", "value": value * 2, "op": "sum", "unit": "GBP",
+                 "input_ids": ["d1", base["id"]], "sources": [ref]}
         response = {
             "answer_template": "The combined amount is {f1}, compared with {f2}.",
-            "figures": ["derived:total", base["id"]],
+            "figures": [total["id"], base["id"]],
             "assumptions": ["Using the reported period and {f2}."],
             "cannot_establish": ["Whether it will recur."],
             "fiona_question": "Can you verify {f1}?",
-            "ledger": {
-                "derived:total": {"id": "derived:total", "value": value * 2, "op": "sum",
-                                  "input_ids": ["derived:subtotal", base["id"]], "sources": [ref]},
-                "derived:subtotal": {"id": "derived:subtotal", "value": value, "op": "sum",
-                                     "input_ids": [base["id"]], "sources": [ref]},
-            },
+            "ledger": [
+                {"id": "d1", "value": str(value), "op": "sum", "input_ids": [base["id"]], "sources": [ref]},
+                {**total, "value": str(total["value"])},
+            ],
             "label": "Answered by Claude, 2 tool calls, all figures verified",
         }
         for page, mode in ((server.briefing_page, "owner"), (server.fiona_page, "accountant")):
@@ -85,7 +85,7 @@ class AppTest(unittest.TestCase):
                 self.assertNotIn("{f1}", html)
                 self.assertNotIn("{f2}", html)
                 self.assertIn(response["label"], html)
-                self.assertIn(f'href="#ask-calculation-1" title="derived:total">{value * 2}</a>', html)
+                self.assertIn(f'href="#ask-calculation-1" title="d2">{narrator.fmt(total)}</a>', html)
                 self.assertIn(f'href="/fact?id={base["id"]}"', html)
                 self.assertIn('id="ask-calculation-1"><h3>How we got this</h3>', html)
                 self.assertIn('href="#ask-calculation-2"', html)
