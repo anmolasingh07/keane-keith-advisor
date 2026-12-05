@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import io
 import json
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 
 def _csv_rows(path):
@@ -62,12 +64,17 @@ def _pdf_fields(text):
             fields[field] = matches[0]
     for field, pattern in {
         "green_price": r"^\s*[\d,]+ kg[ \t]*\n[ \t]*\$([\d,.]+)[ \t]*$",
+        "green_kg": r"^[ \t]+([\d,.]+)[ \t]+kg[ \t]*$",
         "bag_size": r"1 kg Matte Kraft Valve Coffee Bags \(per ([\d,]+)\)",
         "bag_price": r"1 kg Matte Kraft Valve Coffee Bags \(per [\d,]+\)\s+\d+ 1000s\s+£([\d,.]+)",
     }.items():
         matches = re.findall(pattern, text, re.M)
         if len(matches) == 1:
             fields[field] = matches[0]
+    if "Gross Weight" in text:
+        shipments = re.findall(r"^(LCR-\d+)\s+\d+ cartons\s+([\d,.]+) kg\b", text, re.M)
+        if len(shipments) == 1:
+            fields["shipment_invoice"], fields["gross_kg"] = shipments[0]
     return fields
 
 
@@ -86,6 +93,36 @@ class RawSources:
         self.csv_rows = lru_cache(maxsize=None)(_csv_rows)
         self.sheet_rows = lru_cache(maxsize=None)(_sheet_rows)
         self.read = lru_cache(maxsize=None)(self._read)
+
+    def supplemental_locations(self):
+        locations = {}
+
+        def add(path, locator):
+            name = path.relative_to(self.root).as_posix()
+            ref = hashlib.sha256(f"{name}:{locator}".encode()).hexdigest()[:20]
+            locations[ref] = name, locator, None
+
+        pdfs = [*self.root.glob("*/larkhall/loan/Alderway_Loan_Schedule_*.pdf"),
+                *self.root.glob("*/larkhall/price-lists/Pressmark_Price_List_*.pdf")]
+        for path in pdfs:
+            try:
+                if not path.resolve().is_relative_to(self.root):
+                    continue
+                pages = len(PdfReader(path).pages)
+            except (OSError, ValueError, PdfReadError):
+                continue
+            for number in range(1, pages + 1):
+                add(path, f"page {number}")
+        for path in self.root.glob("*/larkhall/PROFILE.md"):
+            if path.resolve().is_relative_to(self.root):
+                try:
+                    lines = path.read_text(encoding="utf-8").splitlines()
+                except (OSError, UnicodeError):
+                    continue
+                for number, line in enumerate(lines, 1):
+                    if "Wholesale to" in line and "Faster Payment or BACS" in line:
+                        add(path, f"line {number}")
+        return locations
 
     def _read(self, name, locator):
         relative = Path(name)
@@ -123,7 +160,16 @@ class RawSources:
                 return Source(path, fields, market_title=title, locator=f"{sheet}!{number}")
         if suffix == ".pdf" and (match := re.fullmatch(r"page ([1-9]\d*)", locator)):
             text = PdfReader(path).pages[int(match[1]) - 1].extract_text()
-            return Source(path, _pdf_fields(text), locator=locator)
+            fields = _pdf_fields(text)
+            if path.parent.name == "loan" and path.name.startswith("Alderway_Loan_Schedule_"):
+                rows = re.findall(r"^\d\d/\d\d/\d{4}[ \t]*\n(?:[ \t]*£[\d,.]+[ \t]*\n){4}"
+                                  r"[ \t]*£[\d,.]+", text, re.M)
+                fields["loan_rows"] = []
+                for row in rows:
+                    when, *amounts = row.splitlines()
+                    fields["loan_rows"].append(
+                        (when.strip(), *(Decimal(value.strip()[1:].replace(",", "")) for value in amounts)))
+            return Source(path, fields, locator=locator)
         if suffix == ".eml" and locator == "plain-text body":
             msg = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
             body = msg.get_body(preferencelist=("plain",))

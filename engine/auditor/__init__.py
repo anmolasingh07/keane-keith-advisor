@@ -1,9 +1,11 @@
 import ast
 import calendar
+import csv
 import hashlib
 import json
 import operator
 import re
+from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
@@ -14,7 +16,7 @@ from pypdf.errors import PdfReadError
 
 from engine.base import ROOT, Fact, Flag, load_close
 
-from .sources import RawSources
+from .sources import RawSources, Source
 
 
 PENNY = Decimal("0.01")
@@ -24,7 +26,7 @@ ARITHMETIC = {
     ast.Mult: operator.mul, ast.Div: operator.truediv,
 }
 READ_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError,
-               BadZipFile, InvalidFileException, PdfReadError)
+               BadZipFile, InvalidFileException, PdfReadError, csv.Error)
 CLOSE_READ_ERRORS = READ_ERRORS + (ArithmeticError,)
 
 
@@ -41,6 +43,12 @@ def _field(source, name):
     if name == "bank_amount":
         return (_number(source.fields["credit_amount"] or 0)
                 - _number(source.fields["debit_amount"] or 0))
+    if name == "fx_fee":
+        title = source.fields["transaction_description"]
+        match = re.search(r"\bLESS £?([\d,]+(?:\.\d{2})?) FEE\b", title, re.I)
+        if match:
+            return _number(match[1])
+        raise ValueError("no explicit GBP fee in the bank description")
     value = source.fields[name]
     if value is None or value == "":
         raise ValueError(f"empty field {name!r}")
@@ -79,7 +87,7 @@ def _pennies(value, rounding=ROUND_HALF_UP):
     return _number(value).quantize(PENNY, rounding=rounding)
 
 
-def _market_net(sources):
+def _market(sources, kind):
     card = hot_card = cash = Decimal(0)
     market_dates = set()
     market_names = set()
@@ -100,7 +108,12 @@ def _market_net(sources):
         else:
             cash_sources.append(source)
     if len(market_dates) != 1 or len(market_names) != 1 or len(clients) != 1 or len(cash_sources) > 1:
-        raise ValueError("market_net requires one market and day's TillPoint rows and at most one cash source")
+        raise ValueError("market calculation needs one market and day's TillPoint rows and at most one cash source")
+    if kind in {"market_fee", "market_bean_fee"}:
+        if cash_sources:
+            raise ValueError("market fee calculation accepts only TillPoint item rows")
+        fee = _pennies(card * Decimal("0.0175"))
+        return fee * (card - hot_card) / card if kind == "market_bean_fee" and card else fee
     if cash_sources:
         [source], [market_day], [market], [client] = cash_sources, market_dates, market_names, clients
         if source.path.parent.parent != client:
@@ -124,7 +137,82 @@ def _market_net(sources):
         else:
             raise ValueError("cash source does not identify the cited market")
     hot_cash = _pennies(cash * hot_card / card) if card else Decimal(0)
-    return card + cash - _pennies((hot_card + hot_cash) / 6)
+    vat = _pennies((hot_card + hot_cash) / 6)
+    return vat if kind == "market_vat" else card + cash - vat
+
+
+def _loan_part(period, sources, kind):
+    schedule = [source for source in sources if "loan_rows" in source.fields]
+    bank = [source for source in sources if source not in schedule]
+    matched = [(opening, payment, interest, capital, closing)
+               for source in schedule
+               for when, opening, payment, interest, capital, closing in source.fields["loan_rows"]
+               if _iso_date(when)[:7] == period]
+    if len(matched) != 1 or not bank:
+        raise ValueError("loan calculation needs one schedule row for the month and a bank repayment")
+    opening, payment, interest, capital, closing = matched[0]
+    if opening - capital != closing or interest + capital != payment:
+        raise ValueError("loan schedule figures do not reconcile")
+    if any(not _field(source, "transaction_description").upper().startswith("ALDERWAY BUSINESS FIN")
+           or _iso_date(_field(source, "transaction_date"))[:7] != period for source in bank):
+        raise ValueError("bank repayment is not for the cited loan and month")
+    if any(source.path.parent.parent != schedule[0].path.parent.parent for source in bank):
+        raise ValueError("loan schedule and repayment are for different clients")
+    if sum((_number(_field(source, "bank_amount")) for source in bank), Decimal(0)) != -payment:
+        raise ValueError("loan payment does not match the bank repayment")
+    return -interest if kind == "loan_interest" else -capital
+
+
+def _bag_counts(description):
+    counts = Counter()
+    for count, weight, unit in re.findall(r"(?:(\d+)\s*[x×]\s*)?([\d.]+)\s*(kg|g)\b", description, re.I):
+        kg = _number(weight) / (1000 if unit.lower() == "g" else 1)
+        if kg <= 0:
+            raise ValueError("bag weight must be positive")
+        counts[kg] += int(count or 1)
+    if not counts:
+        raise ValueError("no bag weights in the cited description")
+    return counts
+
+
+def _pressmark(source, sku):
+    pattern = rf"^{re.escape(sku)}[ \t]*\n([^\n]+)\n[ \t]*£([\d,.]+)"
+    rows = re.findall(pattern, _field(source, "text"), re.M)
+    if len(rows) != 1:
+        raise ValueError("Pressmark price list must cite exactly one matching SKU")
+    description, price = rows[0]
+    lot = re.search(r"\bper ([\d,]+)\b", description)
+    weights = _bag_counts(description)
+    if not lot or len(weights) != 1:
+        raise ValueError("Pressmark SKU must have a bag size and pack count")
+    return next(iter(weights)), _number(price) / _number(lot[1])
+
+
+def _bag_cost(description, source, proxy):
+    sizes = dict(_pressmark(source, sku) for sku in ("PM-1KG-VLV", "PM-250G-VLV"))
+    if proxy == "2x250g":
+        sizes[Decimal(".5")] = 2 * sizes[Decimal(".25")]
+    elif proxy is not None:
+        raise ValueError("unsupported packaging proxy")
+    return sum((count * sizes[kg] for kg, count in _bag_counts(description).items()), Decimal(0))
+
+
+def _stripe_fees(sources):
+    fees = Decimal(0)
+    identities = set()
+    for source in sources:
+        ident = _field(source, "balance_transaction_id")
+        fields = source.fields
+        if (ident in identities or "automatic_payout_id" in fields
+                or fields.get("currency", "").lower() != "gbp"
+                or fields.get("reporting_category") not in {"charge", "refund", "dispute"}):
+            raise ValueError("Stripe fees need unique GBP activity rows, not payouts")
+        fee = _number(_field(source, "fee"))
+        if _number(_field(source, "gross")) - fee != _number(_field(source, "net")):
+            raise ValueError("Stripe fee does not reconcile to gross less net")
+        identities.add(ident)
+        fees += fee
+    return fees
 
 
 def _cash_minimum(opening, first, last, flows):
@@ -156,6 +244,21 @@ def _source_index(node):
     raise ValueError("expected a source position, such as r1")
 
 
+def _evaluate_arithmetic(node, evaluate):
+    pending = [(node, False)]
+    values = []
+    while pending:
+        current, combine = pending.pop()
+        if combine:
+            right, left = values.pop(), values.pop()
+            values.append(ARITHMETIC[type(current.op)](left, right))
+        elif isinstance(current, ast.BinOp) and type(current.op) in ARITHMETIC:
+            pending.extend(((current, True), (current.right, False), (current.left, False)))
+        else:
+            values.append(_number(evaluate(current)))
+    return values[0]
+
+
 def _calculate(node, sources, lookup):
     def evaluate(expr):
         return _calculate(expr, sources, lookup)
@@ -163,9 +266,7 @@ def _calculate(node, sources, lookup):
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
         return _field(sources[_source_index(node.value)], node.attr)
     if isinstance(node, ast.BinOp) and type(node.op) in ARITHMETIC:
-        left = _number(evaluate(node.left))
-        right = _number(evaluate(node.right))
-        return ARITHMETIC[type(node.op)](left, right)
+        return _evaluate_arithmetic(node, evaluate)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         return -_number(evaluate(node.operand))
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
@@ -174,11 +275,23 @@ def _calculate(node, sources, lookup):
             return Decimal(0)
         if operation == "count" and not node.args:
             return Decimal(len(sources))
-        if operation == "market_net" and node.args:
+        if operation in {"market_net", "market_vat", "market_fee", "market_bean_fee"} and node.args:
             indexes = [_source_index(arg) for arg in node.args]
             if len(set(indexes)) != len(indexes):
-                raise ValueError("market_net cannot count a source twice")
-            return _market_net([sources[index] for index in indexes])
+                raise ValueError("market calculation cannot count a source twice")
+            return _market([sources[index] for index in indexes], operation)
+        if operation in {"loan_interest", "loan_capital"} and len(node.args) >= 3:
+            period, *inputs = node.args
+            indexes = [_source_index(arg) for arg in inputs]
+            if len(indexes) != len(set(indexes)):
+                raise ValueError("loan calculation cannot count a source twice")
+            return _loan_part(_literal(period), [sources[index] for index in indexes], operation)
+        if operation == "stripe_fees" and node.args:
+            return _stripe_fees([sources[_source_index(arg)] for arg in node.args])
+        if operation == "bag_cost" and len(node.args) in {2, 3}:
+            description, catalog, *proxy = node.args
+            return _bag_cost(evaluate(description), sources[_source_index(catalog)],
+                             evaluate(proxy[0]) if proxy else None)
         if operation in {"cash_min", "cash_min_date", "cash_delta"} and len(node.args) >= 3:
             opening, start, end, *flows = [evaluate(arg) for arg in node.args]
             if operation == "cash_delta":
@@ -196,6 +309,15 @@ def _calculate(node, sources, lookup):
             return min(values) if operation == "min" else max(values)
         if len(node.args) == 2:
             first, second = node.args
+            if operation == "pressmark":
+                return _pressmark(sources[_source_index(first)], _literal(second))[1]
+            if operation == "wire_fee":
+                bank, waybill = (sources[_source_index(arg)] for arg in node.args)
+                invoice = _field(waybill, "shipment_invoice")
+                description = _field(bank, "transaction_description").upper()
+                if invoice not in re.findall(r"\bLCR-\d+\b", description) or _field(bank, "bank_amount") <= 0:
+                    raise ValueError("wire receipt does not match the cited waybill invoice")
+                return _field(bank, "fx_fee")
             if operation == "days_between":
                 return (_date(evaluate(first)) - _date(evaluate(second))).days
             if operation == "add_days":
@@ -209,6 +331,18 @@ def _calculate(node, sources, lookup):
                 return date(year, month_day.month, month_day.day).isoformat()
         if len(node.args) == 1:
             arg = node.args[0]
+            if operation == "bag_kg":
+                return sum((kg * count for kg, count in _bag_counts(evaluate(arg)).items()), Decimal(0))
+            if operation == "price_kg":
+                if match := re.fullmatch(r"£([\d,.]+)/kg", evaluate(arg)):
+                    return _number(match[1])
+                raise ValueError("expected a quoted GBP/kg price")
+            if operation == "percent":
+                return _number(evaluate(arg)) / 100
+            if operation == "bacs_fee":
+                if re.search(r"\bpaid by Faster Payment or BACS\b", evaluate(arg), re.I):
+                    return Decimal(0)
+                raise ValueError("cited source does not identify payment via Faster Payment or BACS")
             if operation == "fact":
                 return lookup(_literal(arg))
             if operation == "date":
@@ -232,7 +366,7 @@ def _calculate(node, sources, lookup):
     raise ValueError("unsupported calculation; use cited fields and documented operations")
 
 
-def _recompute(fact, sources, lookup):
+def _recompute(fact, sources, lookup, raw):
     method = fact["method"]
     if method == "bank.month_end_balance":
         if len(sources) != 1:
@@ -243,6 +377,17 @@ def _recompute(fact, sources, lookup):
                 or _iso_date(_field(source, "transaction_date"))[:7] != fact["period"]):
             raise ValueError("cited row is not the final bank row for this month")
         return _number(_field(source, "balance"))
+    if method == "bank.vat_paid":
+        paths = {source.path for source in sources}
+        if len(paths) != 1:
+            raise ValueError("VAT payment check needs citations from one monthly bank file")
+        path = paths.pop()
+        if path.parent.name != "bank" or path.stem != fact["period"]:
+            raise ValueError("bank file does not match the VAT payment month")
+        return sum((min(Decimal(0), _field(Source(path, fields), "bank_amount"))
+                    for fields in raw.csv_rows(path).values()
+                    if fields["transaction_description"].strip().upper() == "HMRC VAT"
+                    and _iso_date(fields["transaction_date"])[:7] == fact["period"]), Decimal(0))
     if isinstance(method, str):
         if match := re.fullmatch(r"days:\s*(\d{4}-\d\d-\d\d)\s*-\s*(r[1-9]\d*\.date)(?:\s*#.*)?", method):
             if fact["unit"] != "days":
@@ -315,6 +460,7 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
         except CLOSE_READ_ERRORS as error:
             close_errors.append(f"{period}: {error}")
     ingest_records = _read_ingest(records)
+    close_records.update(raw.supplemental_locations())
     flags = []
     index_by_id = {}
     for index, fact in enumerate(facts):
@@ -368,7 +514,7 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
 
         active.add(index)
         try:
-            expected = _recompute(fact, sources, lookup)
+            expected = _recompute(fact, sources, lookup, raw)
             actual = fact["value"]
             if isinstance(actual, str):
                 matches = isinstance(expected, str) and expected == actual

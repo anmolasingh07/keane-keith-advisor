@@ -38,8 +38,36 @@ The calculator supports `+`, `-`, `*`, `/`, `abs(x)`, `min(x, ...)`,
 (floor at zero), `zero()`, and `remaining(x)` (one minus a fraction).
 `market_net(...)` apportions cash using the card hot-drinks share, rounds
 that share to pence, and subtracts one sixth of gross hot-drinks sales
-rounded to pence. Use one call per market day in totals, e.g.
+rounded to pence. The cash-tin row must name the market and match its day;
+the Brixton bank deposit must match its expected bank date. Use one call per
+market day in totals, e.g.
 `calc: market_net(r1, r2) + market_net(r3, r4) - r5.bank_amount`.
+
+### Cash bridge
+
+| Purpose | Example method |
+| --- | --- |
+| Market sales net of VAT / output VAT | `calc: market_net(r1, r2, r3)` / `calc: market_vat(r1, r2, r3)`. Cite the same TillPoint rows plus their cash source for each market day. |
+| TillPoint processing fees | `calc: market_fee(r1, r2)` (1.75% of the cited day's card takings, rounded to pence; TillPoint rows only). |
+| VAT accrual | `calc: market_vat(r1, r2) + r3.vat - r4.vat` (add output VAT and subtract input VAT; convert USD amounts using the applicable cited rate if needed). |
+| VAT paid or no payments | `bank.vat_paid`. Cite a row from the named month's bank CSV; the auditor scans that entire statement for signed HMRC VAT debits. |
+| Fee embedded in a bank description | `calc: -r1.fx_fee` for a fee outflow, or `calc: r1.bank_amount + r1.fx_fee` for the settlement before the deduction. |
+| Loan split | `calc: loan_interest("2026-09", r1, r2)` or `calc: loan_capital("2026-09", r1, r2)`. Cite the month's bank repayments and the Alderway PDF schedule page; both results are signed outflows. |
+
+### Unit economics
+
+| Purpose | Example method |
+| --- | --- |
+| Invoice weight or a packed order | `calc: r1.green_kg` on a uniquely stated invoice line; `calc: bag_kg(r1.description)` or `calc: bag_kg(r1.item) * r1.qty` on Stripe/TillPoint rows. |
+| Pressmark price per bag | `calc: pressmark(r1, "PM-1KG-VLV")` or `calc: pressmark(r1, "PM-250G-VLV")` on the price-list page. |
+| Packaging across orders | `calc: bag_cost(r1.description, r2)`. For a declared 500 g proxy, use `calc: bag_cost(r1.description, r2, fact("model.packaging_proxy"))` and a checked assumption with declared value `"2x250g"`; it is not a sourced 500 g price. |
+| Payment fees | `calc: stripe_fees(r1, r2) / bag_kg(r1.description)` to allocate verified source fees over weighed orders; pass only selected activity rows to `stripe_fees`, not payout duplicates. `calc: market_bean_fee(r1, r2)` allocates a day's rounded TillPoint card fee by coffee-bean card revenue share. |
+| Bank transfers and export wires | `calc: bacs_fee(r1.text)` confirms the wholesale profile's direct payment route (excludes general bank fees). `calc: wire_fee(r1, r2) / r2.gross_kg` matches a bank receipt and waybill by invoice number; gross shipped kilograms are not net coffee kilograms. |
+| Roast loss / contribution | `assumption: r1.roast_loss_percent` checks an explicitly declared percentage. Use `remaining(percent(fact("model.roast_loss")))` as the roast yield and `price_kg(r1.G)` to parse the quoted Cafes price for arithmetic. |
+
+The auditor also resolves stable Close-style refs for the Alderway loan
+schedule, Pressmark price list and Larkhall profile when producers cite
+those files directly.
 
 ### Scenario inputs and derived results
 
@@ -64,6 +92,9 @@ expressed as dated flows and verified inputs, not prose or the reported
 forecast output as its own evidence. An expression can end with a
 Python-style `# explanation`. The auditor never executes method strings as
 code or accepts arbitrary numeric literals as calculated results.
+Standalone `date(...)` and `zero()` are not valid methods; use a cited
+field or declared assumption instead. Multiple refs resolving to the same
+raw file and locator are flagged before any arithmetic runs.
 
 The auditor uses Close only as a location index and opens the actual
 raw file/row, sheet row, or PDF page itself. It uses optional

@@ -3,6 +3,7 @@ import subprocess
 import sys
 import unittest
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -82,6 +83,17 @@ class AuditorTests(unittest.TestCase):
         self.assertTrue(facts)
         self.assertEqual(audit_facts(facts), [])
 
+    def test_market_flags_another_days_deposit_even_when_amount_is_equal(self):
+        entry = next(entry for entry in self.close.entries[6]
+                     if entry["label"] == "Saturday market · 2026-09-05")
+        other = next(ref for ref, (name, _, content) in self.close.records.items()
+                     if "/bank/" in name and "01/09/2026" in content and "CASH DEPOSIT BRANCH MARKET" in content)
+        refs = [*entry["refs"][:-1], other]
+        args = ", ".join(f"r{i}" for i in range(1, len(refs) + 1))
+        fact = Fact(id="test.wrong-cash", label=entry["label"], period="2026-09", value=entry["amount"],
+                    unit="GBP", sources=refs, method=f"calc: market_net({args})")
+        self.assertIn("cash deposit date does not match", audit_facts([fact])[0]["detail"])
+
     def test_scenario_reads_email_invoice_fields_and_uses_verified_dependencies(self):
         def ref_for(suffix):
             return next(ref for ref, (name, _, _) in self.close.records.items() if name.endswith(suffix))
@@ -134,6 +146,66 @@ class AuditorTests(unittest.TestCase):
             self.assertIn("Close source index unavailable", flags[0]["detail"])
             self.assertIn("pack folder missing", flags[0]["detail"])
             self.assertIn("19.51", flags[1]["detail"])
+
+    def test_standalone_literals_and_aliases_of_one_raw_row_are_flagged(self):
+        base = self.balances[0]
+        literal_date = dict(base, id="test.literal-date", value="2026-09-30", unit="date",
+                            method='calc: date("2026-09-30")')
+        literal_zero = dict(base, id="test.literal-zero", value=0, method="calc: zero()")
+        filename, locator, _ = self.close.records[base["sources"][0]]
+        repeated = dict(base, id="test.repeated", sources=[*base["sources"], "alias"],
+                        method="calc: sum(bank_amount)", value=Decimal("-17"))
+        with TemporaryDirectory() as directory:
+            records = Path(directory) / "records.jsonl"
+            records.write_text(json.dumps({"id": "alias", "source": {"file": f"data/{filename}",
+                                                                     "row": int(locator.split()[-1])}}) + "\n")
+            flags = audit_facts([literal_date, literal_zero, repeated], records=records)
+        self.assertEqual(len(flags), 3)
+        self.assertTrue(all("standalone literals" in flag["detail"] for flag in flags[:2]))
+        self.assertIn("cite the same location", flags[2]["detail"])
+
+    def test_cash_bridge_recomputes_loan_vat_and_fee_in_statement_text(self):
+        def bank_ref(month, description):
+            return next(ref for ref, (name, _, text) in self.close.records.items()
+                        if name.endswith(f"/bank/{month}.csv") and description in text)
+
+        month = "2026-09"
+        loan_file = "clients/larkhall/loan/Alderway_Loan_Schedule_ABF-2024-08192.pdf"
+        loan_ref = sha256(f"{loan_file}:page 1".encode()).hexdigest()[:20]
+        bank = bank_ref(month, "ALDERWAY BUSINESS FIN")
+        loan = Fact(id="test.loan-interest", label="Loan interest paid", value=Decimal("-107.41"), unit="GBP",
+                    period=month, sources=[bank, loan_ref], method='calc: loan_interest("2026-09", r1, r2)')
+        principal = dict(loan, id="test.loan-capital", value=Decimal("-492.59"),
+                         method='calc: loan_capital("2026-09", r1, r2)')
+        fee = dict(loan, id="test.fx-fee", value=Decimal("-7"),
+                   sources=[bank_ref(month, "LCR-1200 LESS 7.00 FEE")], method="calc: -r1.fx_fee")
+        vat = dict(loan, id="test.vat", period="2026-10", value=Decimal("-1532.17"),
+                   sources=[bank_ref("2026-10", "HMRC VAT")], method="bank.vat_paid")
+        no_vat = dict(vat, id="test.no-vat", period=month, value=0, sources=[bank])
+        self.assertEqual(audit_facts([loan, principal, fee, vat, no_vat]), [])
+
+    def test_unit_economics_reads_pressmark_and_order_weight_and_stripe_fee(self):
+        path = "clients/larkhall/price-lists/Pressmark_Price_List_2026_H2.pdf"
+        price_ref = sha256(f"{path}:page 1".encode()).hexdigest()[:20]
+        price = Fact(id="test.bag-unit", label="Pressmark bag price", value=Decimal(".182"), unit="GBP/bag",
+                     period="2026-09/2026-11", sources=[price_ref], method='calc: pressmark(r1, "PM-1KG-VLV")')
+        activity = next((row, ref) for row, ref in self.close.activity.values()
+                        if row["reporting_category"] == "charge" and "(1kg)" in (row.get("description") or "")
+                        and row["currency"].lower() == "gbp")
+        row, ref = activity
+        fee = dict(price, id="test.stripe-fee", value=Decimal(row["fee"]), unit="GBP", sources=[ref],
+                   method="calc: stripe_fees(r1)")
+        weight = dict(price, id="test.bag-weight", value=1, unit="kg", sources=[ref],
+                      method="calc: bag_kg(r1.description)")
+        priced_order = dict(price, id="test.order-price", value=Decimal(".182"), sources=[ref, price_ref],
+                            method="calc: bag_cost(r1.description, r2)")
+        self.assertEqual(audit_facts([price, fee, weight, priced_order]), [])
+
+    def test_long_weighted_order_expression_does_not_exhaust_python_stack(self):
+        base = self.balances[0]
+        fact = dict(base, id="test.many-terms", value=base["value"] * 700,
+                    method="calc: " + " + ".join(["r1.balance"] * 700))
+        self.assertEqual(audit_facts([fact]), [])
 
     def test_reopens_real_workbook_and_ingest_record_sources(self):
         market, ref = next((row, ref) for row, ref in self.close.workbook["Market"]
