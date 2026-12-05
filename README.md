@@ -20,7 +20,7 @@ python -m engine
 python -m app
 ```
 
-Open [http://127.0.0.1:8001](http://127.0.0.1:8001). `ANTHROPIC_API_KEY` is optional: without it, the ask box uses checked, rule-based answers. With it, Claude can plan an answer using the finance tools; if its draft fails validation, the app falls back to the checked answer.
+Open [http://127.0.0.1:8001](http://127.0.0.1:8001). For model-assisted answers, set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY` before starting the app. This uses Google Gemini (`gemini-2.5-flash`) through Gemini’s OpenAI-compatible endpoint. Anthropic Claude is the optional alternative: leave `LLM_PROVIDER` unset and set `ANTHROPIC_API_KEY` for an account with credit. No key is required to run the app; the ask box uses checked, rule-based answers if the model is unavailable or its draft fails validation.
 
 For the demo, open a figure in **Briefing** to see its source, try different payment terms in **Steamline what-if**, then approve a flag in **Approvals** and return to Maya’s briefing to see it there.
 
@@ -37,10 +37,10 @@ For the demo, open a figure in **Briefing** to see its source, try different pay
 | Workstream | Devin sessions | GitHub PRs (merged / total) |
 | --- | ---: | ---: |
 | Anmol — engine and Close foundation | 12 | 18 / 23 |
-| Duc — app and agent | 8 | 6 / 9 |
+| Duc — app and agent | 8 | 9 / 10 |
 | Nicolas — ingestion | 1 | 1 / 1 |
 | Coordinator and this README | 2 | 0 / 1 |
-| **Total** | **23** | **25 / 34** |
+| **Total** | **23** | **28 / 35** |
 
 The session counts cover the Devin sessions visible in our org, all run from Anmol’s coordinator, **Emmy**, and include Emmy itself and this README session. We can’t see Duc’s or Nicolas’s own tool sessions.
 
