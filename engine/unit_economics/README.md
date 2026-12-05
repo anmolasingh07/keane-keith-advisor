@@ -14,6 +14,8 @@ the engine runner. Combine the results with other modules before calling
   The guide Fact preserves the literal workbook quote so the auditor can
   compare it directly; the calculations use its numeric GBP/kg amount.
 - Wholesale is direct BACS/Faster Payment and assumes one 1 kg bag per kg.
+  Monthly wholesale volume Facts use the kg line items on posted café
+  invoices by invoice date, not the Cafes sheet's usual monthly estimates.
   Stripe uses posted activity fees and gross ordered kg; its alternative bag
   scenario substitutes two priced 250 g bags for each unpriced 500 g bag.
   Market uses card payment fees allocated to bagged beans only; there is no

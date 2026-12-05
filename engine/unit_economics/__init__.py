@@ -1,11 +1,12 @@
 import re
 from collections import Counter
 from decimal import Decimal
+from pathlib import Path
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from close import Close, day, money, pennies
+from close import Close, day, money, normalize, pennies
 from engine.base import Fact, Flag
 
 
@@ -17,8 +18,8 @@ STRIPE_ORDER = re.compile(r"\border\s*#([a-z0-9-]+)\b", re.I)
 GREEN_SUPPLIERS = ("altiplano_coffee_traders_", "bluebell_coffee_imports_", "meridian_green_coffee_")
 
 
-def _fact(key, label, value, sources, method, unit="GBP/kg"):
-    return Fact(id=f"unit_economics.{key}", label=label, period=PERIOD, value=value,
+def _fact(key, label, value, sources, method, unit="GBP/kg", *, period=PERIOD):
+    return Fact(id=f"unit_economics.{key}", label=label, period=period, value=value,
                 unit=unit, sources=list(dict.fromkeys(sources)), method=method)
 
 
@@ -270,11 +271,45 @@ def _channel_facts(facts, flags, key, name, data, packaging, roasted, guide, fee
                            + packaging_method + " " + fee_method))
 
 
+def _wholesale_kg(close):
+    cafes = {}
+    names_column = None
+    for row, ref in close.workbook.get("Cafes", []):
+        if "Cafe Name" in row:
+            names_column = row.index("Cafe Name")
+        elif names_column is not None and isinstance(row[names_column], str):
+            cafes[normalize(row[names_column])] = ref
+    folder = (close.root / "sales-invoices").relative_to(close.data)
+    totals = Counter()
+    sources = {}
+    for entry in close.entries[6]:
+        ref = entry["refs"][0]
+        name, _, page = close.records[ref]
+        if Path(name).parent != folder:
+            continue
+        buyer = re.search(r"^BILL TO\s*\n(?:PAYMENT DETAILS\s*\n)?([^\n]+)", page, re.M)
+        if not buyer or (cafe_ref := cafes.get(normalize(buyer[1]))) is None:
+            continue
+        month = day(re.search(r"^Date\s+(\S+)", page, re.M)[1]).strftime("%Y-%m")
+        items = page.partition("\nDescription\n")[2].partition("\nVAT SUMMARY\n")[0]
+        kg = sum(money(qty) for qty in re.findall(r"^[ \t]+([\d,.]+)[ \t]+kg[ \t]*$", items, re.M))
+        if kg > 0:
+            totals[month] += kg
+            sources.setdefault(month, []).extend((ref, cafe_ref))
+    return [
+        _fact(f"wholesale.invoiced_kg.{month}", "Invoiced wholesale café coffee", totals[month], sources[month],
+              "Sum kg quantities on posted sales invoice line items, grouped by invoice date, for customers "
+              "on the Cafes tab. Does not use the Cafes tab's usual monthly volume. Excludes non-kg items and "
+              "exports; unrecorded invoices are not inferred.", "kg", period=month)
+        for month in sorted(totals)
+    ]
+
+
 def build(close: Close) -> tuple[list[Fact], list[Flag]]:
     """Build the open quarter comparison without changing Close's financial inputs."""
     if close.period != "open":
         raise ValueError("Unit economics requires the open quarter")
-    facts, flags = [], []
+    facts, flags = _wholesale_kg(close), []
     green = _green_cost(close, flags)
     roasted = None
     if green is not None:

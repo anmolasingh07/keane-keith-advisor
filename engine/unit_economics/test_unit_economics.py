@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from close import day
 from engine.base import load_close, write_outputs
 from engine.unit_economics import build
 
@@ -52,6 +53,22 @@ class UnitEconomicsTests(unittest.TestCase):
                                     for ref in margin["sources"]))
         self.assertIn("stripe.packaging_gap", self.flags_by_key)
         self.assertIn("two priced 250 g bags", self.by_key["stripe.packaging"]["method"])
+
+    def test_wholesale_monthly_kg_uses_invoices_not_usual_cafe_volume(self):
+        cafes = {row[0]: row[4] for row, _ in self.close.workbook["Cafes"] if type(row[4]) is int}
+        self.assertEqual(sum(cafes.values()), 942)
+        for month, kg in (("2026-09", 866), ("2026-10", 862), ("2026-11", 962)):
+            with self.subTest(month=month):
+                fact = self.by_key[f"wholesale.invoiced_kg.{month}"]
+                self.assertEqual((fact["period"], fact["value"], fact["unit"]), (month, D(kg), "kg"))
+                sources = [self.close.records[ref] for ref in fact["sources"]]
+                invoice_refs = {(Path(file).stem, locator) for file, locator, _ in sources
+                                if "/sales-invoices/" in file}
+                expected = {(row[0], "page 1") for row, _ in self.close.workbook["Sales"]
+                            if row[2] in cafes and day(row[1]).strftime("%Y-%m") == month}
+                self.assertEqual(len(invoice_refs), 24)
+                self.assertEqual(invoice_refs, expected)
+                self.assertTrue(any(locator.startswith("Cafes!") for _, locator, _ in sources))
 
     def test_export_does_not_equate_shipped_and_roasted_weight(self):
         self.assertNotIn("export.margin", self.by_key)
