@@ -237,7 +237,7 @@ def dashboard(fs, records, rates):
         g = (sales[-1] - sales[-2]) / sales[-2]
         tiles.append(tile("w6", "Sales",
                           f'<div class=dk-big>{big(sales[-1])}<span class=dk-note>in November</span></div>'
-                          f'<div class=dk-sub style="color:#7fe0b0">▲ {g:.1%} on October · up every month</div>'
+                          f'<div class=dk-sub style="color:#2f6b45">▲ {g:.1%} on October · up every month</div>'
                           f'{legend([(x[0], x[1]) for x in groups])}{bars([n for _, n in MONTHS], groups, stacked=True, W=620, H=230)}',
                           fact_href(["pnl.2026-11.revenue.total"])))
 
