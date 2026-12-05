@@ -86,7 +86,11 @@ class LarkhallPNLTest(unittest.TestCase):
         self.assertIn(invoice_ref, fact["sources"])
         self.assertNotIn(tracker_ref, fact["sources"])
         flag = self.flags["pnl.2026-10.bci-5512"]
-        self.assertLessEqual({invoice_ref, tracker_ref}, set(flag["sources"]))
+        green_ref = next(ref for row, ref in self.close.workbook["Green coffee"] if row[2] == "BCI-5512")
+        payment_ref = next(ref for _, label, amount, ref in self.close.bank
+                           if "BCI-5512" in label and amount == Decimal("-3600.00"))
+        self.assertLessEqual({invoice_ref, tracker_ref, green_ref, payment_ref}, set(flag["sources"]))
+        self.assertIn("clients/larkhall/bills/e-invoices/BCI-5512.xml", flag["detail"])
         self.assertIn("Fiona:", flag["detail"])
         self.assertEqual(flag["detail"].count("?"), 1)
 

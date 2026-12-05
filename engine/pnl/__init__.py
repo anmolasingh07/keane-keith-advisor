@@ -216,9 +216,14 @@ def build(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
                 evidence = refs + [ref]
                 if ident in green_tracker_refs:
                     evidence.append(green_tracker_refs[ident])
+                xml = close.root / "bills" / "e-invoices" / f"{ident}.xml"
+                xml_evidence = (f" Compare `{xml.relative_to(close.data).as_posix()}` "
+                                "(TaxTotal and LegalMonetaryTotal; not indexed by Close)."
+                                if re.fullmatch(r"[A-Za-z0-9-]+", ident) and xml.is_file() else "")
                 flags.append(_flag(f"{_period(when)}.{ident.lower()}", "Green coffee VAT treatment needs review",
                                    f"The Costs tab shows £{tracker_vat:,.2f} VAT on {ident}. The P&L includes only "
-                                   f"the supplier invoice's £{price:,.2f} net. Fiona: which VAT treatment should apply to this invoice?",
+                                   f"the supplier PDF's £{price:,.2f} net.{xml_evidence} "
+                                   "Fiona: which VAT treatment should apply to this invoice?",
                                    evidence))
 
     for issue in close.issues.values():

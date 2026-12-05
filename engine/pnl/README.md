@@ -27,6 +27,11 @@ available as a `Close.records` reference, so interest is flagged and omitted
 rather than reported as zero or inferred from a bank debit. Other flagged gaps
 include unsupported card spends, insurance accrual, and depreciation.
 
+Bluebell BCI-5512 is booked at £3,600 net. Its supplier PDF shows £720 VAT and
+£4,320 payable; the supplier Peppol XML shows zero VAT and £3,600 payable.
+The flag cites the PDF, the bank payment and both workbook rows by Close ref.
+It names the XML in its detail because Close does not index that file.
+
 Fact methods use the auditor's `calc:` grammar when it can express the
 calculation. Market revenue uses Close's hot-drinks VAT rule, whose VAT fraction
 is not a field of any cited record; the grammar cannot express this constant.
