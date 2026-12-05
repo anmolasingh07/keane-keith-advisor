@@ -253,6 +253,10 @@ def _recompute(fact, sources, lookup):
             return _calculate(ast.parse(match[1], mode="eval").body, sources, lookup)
         if method.startswith("calc:"):
             tree = ast.parse(method.removeprefix("calc:").strip(), mode="eval")
+            node = tree.body
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in {"date", "zero"}):
+                raise ValueError("standalone literals require a cited field or the assumption form")
             return _calculate(tree.body, sources, lookup)
     raise ValueError(f"unsupported method {method!r}")
 
