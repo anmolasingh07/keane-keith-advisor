@@ -16,7 +16,25 @@ Coordinator updates this every 15 minutes.
 | 9 | general | | | | | |
 | 10 | matcher | | | | | |
 
-Blocked on: the pack in `data/pack/` on main (tests skip until it is there, or set `KK_PACK`).
+Blocked on:
+- Ingest coordinator's Devin org has no push/PR access to this repo (403). No children launched yet.
+- The pack is not on main (`/data/` is gitignored); children download release v1.0 `kk-larkhall.zip` into `data/pack/`.
+
+Priority (aligned to Anmol's CONTRACT.md, 13:05): 8 messages, 6 payroll_loan_prices, 7 spreadsheet first
+(the only sources CONTRACT.md says close.py does not read yet), then 1 bank_card, 4 sales_invoices, 10 matcher, then the rest.
+
+## Anmol's changes and what ingest adapted
+
+- 13:05: PR #2 moved engine onto `close.py` (`load_close`); Facts/Flags cite `Close.records` keys
+  (sha256 of `file:locator`, 20 hex). Root CONTRACT.md: ingest records only for payroll, loan schedule,
+  Cafes tab, messages. Only `engine/auditor` (PR #5) reads `out/records.jsonl`, by `id`, `source.file`,
+  `source.row` and the amount fields. App branches read `out/facts.json`/`flags.json` only.
+  Adapted: priority above; ingest ids stay in the `lar-` namespace so they never collide with Close keys.
+
+## Questions for Anmol
+
+- Should bank/Stripe/till/invoice/bill readers (items 1–5) still ship, given close.py already reads them?
+  Ingest is building 6, 7, 8 first and will do 1–5 only for the source drawer unless you say otherwise.
 
 Found while making stubs (for Anmol / engine):
 - LCR-1247 is missing from the invoice sequence.
