@@ -5,9 +5,11 @@
 
 - `bank_fall`: `opening_balance` (end-August), `closing_balance` (end-November)
   and `change` (closing less opening).
-- `cash_bridge_causes`: the three largest downward groups in the quarterly bank
-  bridge, in order of largest outflow first. This excludes offsetting receipts
-  and subtotals.
+- `cash_bridge_causes`: September–November estimated operating profit, the three
+  largest negative profit-to-cash adjustments, the remaining adjustments grouped
+  as other timing, and the reconciled bank change. Each signed GBP line includes
+  its contributing `fact_ids` and their record IDs in `sources`.
+- `cash_bridge_sentence`: a plain-English summary of the same bridge lines.
 - `steamline`: `lowest_balance` and `lowest_date` in the forecast.
 - `working_capital_gap`: the `baseline` and `steamline` shortfalls against the
   scenario's minimum cash buffer. A missing fact yields `null` and a note.
@@ -16,5 +18,5 @@
   takes precedence, followed by pending Holds and pending reviews addressed to
   Fiona (alphabetical within each group).
 
-Each non-null fact excerpt includes `fact_id`, `label`, `value`, `unit` and the
+Each non-null single-fact excerpt includes `fact_id`, `label`, `value`, `unit` and the
 original record IDs in `sources`.
