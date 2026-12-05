@@ -39,7 +39,8 @@ def _sheet_rows(path, sheet):
     try:
         if not sheet and len(book.sheetnames) != 1:
             raise ValueError("a spreadsheet row needs a worksheet name")
-        return tuple(book[sheet or book.sheetnames[0]].values)
+        worksheet = book[sheet or book.sheetnames[0]]
+        return worksheet.title, tuple(worksheet.values)
     finally:
         book.close()
 
@@ -76,6 +77,7 @@ class Source:
     fields: dict
     last_row: bool = False
     market_title: str = ""
+    locator: str = ""
 
 
 class RawSources:
@@ -109,19 +111,19 @@ class RawSources:
         if suffix == ".csv" and (match := re.fullmatch(r"row ([1-9]\d*)", locator)):
             rows = self.csv_rows(path)
             row = int(match[1])
-            return Source(path, rows[row], last_row=row == max(rows))
+            return Source(path, rows[row], last_row=row == max(rows), locator=locator)
         if suffix == ".xlsx":
             cell = re.fullmatch(r"(.+)!\$?[A-Z]+\$?([1-9]\d*)", locator)
             row = re.fullmatch(r"row ([1-9]\d*)", locator)
             if cell or row:
-                values = self.sheet_rows(path, cell[1] if cell else None)
+                sheet, values = self.sheet_rows(path, cell[1] if cell else None)
                 number = int(cell[2] if cell else row[1])
                 fields = {get_column_letter(i): value for i, value in enumerate(values[number - 1], 1)}
                 title = str(values[0][0]) if cell and cell[1] == "Market" else ""
-                return Source(path, fields, market_title=title)
+                return Source(path, fields, market_title=title, locator=f"{sheet}!{number}")
         if suffix == ".pdf" and (match := re.fullmatch(r"page ([1-9]\d*)", locator)):
             text = PdfReader(path).pages[int(match[1]) - 1].extract_text()
-            return Source(path, _pdf_fields(text))
+            return Source(path, _pdf_fields(text), locator=locator)
         if suffix == ".eml" and locator == "plain-text body":
             msg = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
             body = msg.get_body(preferencelist=("plain",))
@@ -137,11 +139,11 @@ class RawSources:
                 matches = re.findall(pattern, text)
                 if len(matches) == 1:
                     fields[field] = matches[0]
-            return Source(path, fields)
+            return Source(path, fields, locator=locator)
         if suffix == ".txt" or suffix == ".md":
             lines = path.read_text(encoding="utf-8-sig").splitlines()
             if match := re.fullmatch(r"line ([1-9]\d*)", locator):
-                return Source(path, {"text": lines[int(match[1]) - 1]})
+                return Source(path, {"text": lines[int(match[1]) - 1]}, locator=locator)
             if locator == "new lines":
-                return Source(path, {})
+                return Source(path, {}, locator=locator)
         raise ValueError(f"unsupported locator {locator!r} for {name}")

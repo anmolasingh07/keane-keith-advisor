@@ -330,9 +330,16 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
             continue
         reasons = []
         sources = []
+        seen = {}
         for ref in refs:
             try:
-                sources.append(raw.read(*_location(ref, close_records, ingest_records, close_errors)))
+                source = raw.read(*_location(ref, close_records, ingest_records, close_errors))
+                location = (source.path, source.locator)
+                if location in seen:
+                    reasons.append(f"duplicate source refs {seen[location]!r} and {ref!r} cite the same location")
+                    continue
+                seen[location] = ref
+                sources.append(source)
             except READ_ERRORS as error:
                 reasons.append(f"source {ref!r}: {error}")
         prepared[index - 1] = (fact_id, refs, sources, reasons)
