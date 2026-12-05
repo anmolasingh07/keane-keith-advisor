@@ -99,6 +99,12 @@ def _apply_receipts(close: Close, invoices: dict[str, list[Invoice]]) -> None:
                 invoice.receipts[ref] = invoice.outstanding
 
 
+def _balance_expression(invoices: list[Invoice], positions: dict[str, int]) -> str:
+    gross = " + ".join(f"r{positions[invoice.source]}.gross" for invoice in invoices)
+    receipts = dict.fromkeys(ref for invoice in invoices for ref in invoice.receipts)
+    return gross + "".join(f" - r{positions[ref]}.bank_amount" for ref in receipts)
+
+
 def build_receivables(close: Close | None = None) -> tuple[list[Fact], list[Flag]]:
     """Return cafe receivables for the supplied Close period, as of its end date."""
     if close is None:
@@ -106,6 +112,7 @@ def build_receivables(close: Close | None = None) -> tuple[list[Fact], list[Flag
     cafes = _cafe_terms(close)
     invoices = _cafe_invoices(close, cafes)
     _apply_receipts(close, invoices)
+    bank_amounts = {ref: amount for _, _, amount, ref in close.bank}
     facts: list[Fact] = []
     flags: list[Flag] = []
     cutoff = close.end.isoformat()
@@ -118,26 +125,50 @@ def build_receivables(close: Close | None = None) -> tuple[list[Fact], list[Flag
     for cafe, (name, terms, terms_ref) in cafes.items():
         rows = invoices.get(cafe, [])
         unpaid = [invoice for invoice in rows if invoice.outstanding > ZERO]
+        current = [invoice for invoice in unpaid if invoice.issued + timedelta(days=terms) >= close.end]
         overdue = [invoice for invoice in unpaid if invoice.issued + timedelta(days=terms) < close.end]
         invoiced = sum((invoice.gross for invoice in rows), ZERO)
-        received = sum((sum(invoice.receipts.values(), ZERO) for invoice in rows), ZERO)
+        applied = defaultdict(Decimal)
+        for invoice in rows:
+            for ref, amount in invoice.receipts.items():
+                applied[ref] += amount
+        received = sum(applied.values(), ZERO)
         outstanding = sum((invoice.outstanding for invoice in unpaid), ZERO)
         overdue_amount = sum((invoice.outstanding for invoice in overdue), ZERO)
         oldest = max(((close.end - invoice.issued).days for invoice in unpaid), default=0)
-        invoice_refs = [terms_ref, *(invoice.source for invoice in rows)]
-        refs = list(dict.fromkeys([*invoice_refs, *(ref for invoice in rows for ref in invoice.receipts)]))
+        invoice_refs = [invoice.source for invoice in rows]
+        refs = [terms_ref, *invoice_refs, *applied]
+        positions = {ref: index for index, ref in enumerate(refs, 1)}
+        full_receipts = all(amount == bank_amounts[ref] for ref, amount in applied.items())
+        invoice_method = f"calc: sum(gross) # {cohort}" if rows else f"{cohort} No cafe invoices."
+        receipt_method = f"{cohort} Sum applied GBP credits.{allocation}"
+        if applied and full_receipts:
+            bank_sum = " + ".join(f"r{positions[ref]}.bank_amount" for ref in applied)
+            receipt_method = f"calc: {bank_sum} # {cohort}{allocation}"
+        open_balance = _balance_expression(unpaid, positions)
+        if not open_balance and rows and full_receipts:
+            open_balance = _balance_expression(rows, positions)
+        balance_method = f"{cohort} Gross invoiced less applied credits.{allocation}"
+        if open_balance:
+            balance_method = f"calc: {open_balance} # {balance_method}"
+        overdue_method = (
+            f"{cohort} Open balances less current open balances; current means not past the workbook Cafes terms."
+        )
+        if open_balance:
+            current_balance = _balance_expression(current, positions)
+            overdue_expression = f"({open_balance}) - ({current_balance})" if current else open_balance
+            overdue_method = f"calc: {overdue_expression} # {overdue_method}{allocation}"
         key = f"receivables.{cafe}.{cutoff}"
         for metric, label, value, unit, sources, method in (
-            ("invoiced", "gross invoiced", invoiced, "GBP", invoice_refs, "Sum GBP invoice totals including VAT."),
-            ("received", "receipts applied", received, "GBP", refs, "Sum applied GBP credits." + allocation),
-            ("outstanding", "outstanding", outstanding, "GBP", refs, "Gross invoiced less credits." + allocation),
+            ("invoiced", "gross invoiced", invoiced, "GBP", invoice_refs or [terms_ref], invoice_method),
+            ("received", "receipts applied", received, "GBP", refs, receipt_method),
+            ("outstanding", "outstanding", outstanding, "GBP", refs, balance_method),
             ("days-outstanding", "age of oldest open invoice", oldest, "days", refs,
-             "Days from oldest positive-balance invoice date to cutoff; zero if none." + allocation),
-            ("overdue", "overdue", overdue_amount, "GBP", refs,
-             "Sum positive balances where invoice date plus workbook Cafes terms is before cutoff." + allocation),
+             f"{cohort} Days from oldest positive-balance invoice date to cutoff; zero if none.{allocation}"),
+            ("overdue", "overdue", overdue_amount, "GBP", refs, overdue_method),
         ):
             facts.append(Fact(id=f"{key}.{metric}", label=f"{name}: {label}", period=cutoff,
-                              value=value, unit=unit, sources=sources, method=f"{cohort} {method}"))
+                              value=value, unit=unit, sources=sources, method=method))
         if overdue:
             numbers = ", ".join(invoice.number for invoice in overdue)
             flags.append(Flag(key=f"{key}.overdue", title=f"{name}: overdue invoices",

@@ -1,3 +1,4 @@
+import ast
 import unittest
 from copy import copy
 from decimal import Decimal
@@ -53,6 +54,13 @@ class ReceivablesTests(unittest.TestCase):
                        if "PILGRIM COFFEE HOUSE REMITTANCE" in self.records[key][2]]
         self.assertEqual(len(remittances), 1)
         self.assertTrue(remittances[0][0].endswith("bank/2026-11.csv"))
+
+    def test_monetary_facts_have_calculation_methods(self):
+        for fact in self.facts:
+            if fact["unit"] == "GBP":
+                with self.subTest(fact=fact["id"]):
+                    self.assertTrue(fact["method"].startswith("calc: "))
+                    ast.parse(fact["method"].removeprefix("calc: "), mode="eval")
 
     def test_terms_come_from_workbook_and_due_today_is_not_overdue(self):
         close = copy(self.close)
