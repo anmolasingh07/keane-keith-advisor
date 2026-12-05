@@ -24,6 +24,7 @@ ARITHMETIC = {
 }
 READ_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError,
                BadZipFile, InvalidFileException, PdfReadError)
+CLOSE_READ_ERRORS = READ_ERRORS + (ArithmeticError,)
 
 
 def _number(value):
@@ -55,7 +56,10 @@ def _iso_date(value):
             return datetime.strptime(value, template).date().isoformat()
         except ValueError:
             continue
-    return date.fromisoformat(value).isoformat()
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return datetime.fromisoformat(value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else "")).date().isoformat()
 
 
 def _calculate(node, sources):
@@ -152,7 +156,7 @@ def audit_facts(facts: list[Fact], *, data=None, records: Path | None = None) ->
     for period in ("worked", "open"):
         try:
             close_records.update(load_close(period, data=data).records)
-        except (*READ_ERRORS, ArithmeticError) as error:
+        except CLOSE_READ_ERRORS as error:
             close_errors.append(f"{period}: {error}")
     ingest_records = _read_ingest(records)
     flags = []
