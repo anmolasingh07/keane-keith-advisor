@@ -2,14 +2,21 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 from itertools import combinations
+from xml.etree import ElementTree
 
 from close import Close, ZERO, day, money
-from engine.base import Flag
+from engine.base import Fact, Flag
 
 
-def _flag(key: str, title: str, detail: str, refs: list[str]) -> Flag:
+UBL = {
+    "cac": "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2",
+    "cbc": "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2",
+}
+
+
+def _flag(key: str, title: str, detail: str, refs: list[str], *, priority: str = "Review") -> Flag:
     return Flag(key=f"advice_flags.{key}", title=title, detail=detail,
-                sources=list(dict.fromkeys(refs)), priority="Review", decision="pending")
+                sources=list(dict.fromkeys(refs)), priority=priority, decision="pending")
 
 
 def _vat(close: Close) -> Flag | None:
@@ -35,6 +42,108 @@ def _vat(close: Close) -> Flag | None:
         f"£{market_estimate[0]:,.2f} of market output VAT. Close includes £{market:,.2f} of "
         f"Saturday market output VAT and shows £{box_five:,.2f} {direction} in Box 5. "
         "Fiona, can you confirm the market hot-drink VAT treatment before sharing the draft?", refs,
+    )
+
+
+def _bluebell(close: Close) -> tuple[list[Fact], Flag] | None:
+    ident = "BCI-5512"
+    entries = close.entries.get(4, [])
+    posted = [row for row in entries if row["label"] == ident]
+    if len(posted) != 1:
+        return None
+    entry = posted[0]
+    xml_path = close.root / "bills" / "e-invoices" / f"{ident}.xml"
+    try:
+        xml = ElementTree.parse(xml_path).getroot()
+    except (OSError, ElementTree.ParseError):
+        return None
+    if xml.findtext("cbc:ID", namespaces=UBL) != ident or xml.findtext(
+        "cbc:DocumentCurrencyCode", namespaces=UBL
+    ) != "GBP":
+        return None
+    xml_vat = xml.findtext("cac:TaxTotal/cbc:TaxAmount", namespaces=UBL)
+    xml_rate = xml.findtext("cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:Percent", namespaces=UBL)
+    xml_total = xml.findtext("cac:LegalMonetaryTotal/cbc:PayableAmount", namespaces=UBL)
+    if not (xml_vat and xml_rate and xml_total):
+        return None
+    try:
+        vat, rate, xml_payable = map(money, (xml_vat, xml_rate, xml_total))
+    except (ArithmeticError, ValueError):
+        return None
+    category = xml.findtext("cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:ID", namespaces=UBL)
+    if vat != ZERO or rate != ZERO or category != "Z":
+        return None
+
+    reduction = entry["amount"]
+    if reduction <= ZERO:
+        return None
+    payments = [(amount, ref) for _, _, amount, ref in close.bank
+                if ref in entry["refs"] and amount < ZERO]
+    if len(payments) != 1 or -payments[0][0] != xml_payable:
+        return None
+    workbook_refs = [ref for tab, column in (("Costs", 3), ("Green coffee", 2))
+                     for row, ref in close.workbook.get(tab, []) if row[column] == ident]
+    precedent = [ref for ref, (file, locator, _) in close.records.items()
+                 if file.endswith("/bluebell_coffee_imports_BCI-5478.pdf") and locator == "page 1"
+                 and "Zero-rated green coffee beans (UK VAT Notice 701/14)" in close.records[ref][2]]
+    precedent_detail = (
+        " Bluebell's BCI-5478 PDF also states that green coffee is zero-rated under VAT Notice 701/14."
+        if precedent else ""
+    )
+    reduction_text = f"{reduction:,.2f}".removesuffix(".00")
+    flag = _flag(
+        "bluebell-bci-5512-vat", "Bluebell BCI-5512 has conflicting VAT bills",
+        f"Fiona: Do not reclaim £{reduction_text} on {ident}. "
+        "Ask Bluebell for a corrected invoice matching their e-invoice. "
+        f"The PDF bill is the basis for the disputed Box 4 input VAT. The Peppol e-invoice "
+        f"{xml_path.name} shows zero-rated green coffee (category {category}, {rate.normalize():f}% VAT), "
+        f"and its £{xml_payable:,.2f} total matches the bank payment.{precedent_detail}",
+        entry["refs"] + workbook_refs + [payments[0][1]] + precedent, priority="Hold",
+    )
+
+    refs, terms = [], []
+    rates = {ref for _, ref in close.rates.values()}
+    for row in (entry, *(row for row in entries if row is not entry)):
+        refs.append(row["refs"][0])
+        term = f"r{len(refs)}.vat"
+        rate = next((ref for ref in row["refs"] if ref in rates), None)
+        if rate is not None:
+            if rate not in refs:
+                refs.append(rate)
+            term = f"pennies({term} / r{refs.index(rate) + 1}.usd_per_gbp)"
+        terms.append(term)
+    if len(refs) == len(terms):
+        expression = "sum(vat) - r1.vat"
+    else:
+        expression = " + ".join(terms) + f" - {terms[0]}"
+    box_four = Fact(
+        id="advice_flags.box4_excluding_bci_5512",
+        label="Corrected Box 4 excluding Bluebell BCI-5512 VAT",
+        period=f"{close.start:%Y-%m}/{close.end:%Y-%m}", unit="GBP",
+        value=close.return_boxes[3] - reduction, sources=refs, method=f"calc: {expression}",
+    )
+    return [box_four, _corrected_box_five(close, box_four)], flag
+
+
+def _corrected_box_five(close: Close, box_four: Fact) -> Fact:
+    refs = list(box_four["sources"])
+    terms = []
+    for row in close.entries.get(1, []):
+        market = row["label"].startswith("Saturday market · ")
+        args = []
+        for ref in row["refs"] if market else row["refs"][:1]:
+            if ref not in refs:
+                refs.append(ref)
+            args.append(f"r{refs.index(ref) + 1}")
+        terms.append(f"market_vat({', '.join(args)})" if market else f"{args[0]}.vat")
+    output = " + ".join(terms) or "zero()"
+    value = box_four["value"] - close.return_boxes[0]
+    direction = "reclaim" if value > ZERO else "payable"
+    return Fact(
+        id="advice_flags.box5_excluding_bci_5512",
+        label=f"Corrected Box 5 {direction} excluding Bluebell BCI-5512 VAT",
+        period=box_four["period"], value=abs(value), unit="GBP", sources=refs,
+        method=f'calc: abs(fact("{box_four["id"]}") - ({output}))',
     )
 
 
@@ -152,9 +261,17 @@ def _overdue(close: Close, invoices: dict[str, str]) -> list[Flag]:
     return results
 
 
-def build_flags(close: Close) -> list[Flag]:
+def build(close: Close) -> tuple[list[Fact], list[Flag]]:
     if close.period != "open":
-        return []
+        return [], []
     invoices = _invoice_refs(close)
+    facts = []
     flags = [flag for flag in (_vat(close), _stripe(close), _sequence(invoices)) if flag is not None]
-    return flags + _overdue(close, invoices)
+    if bluebell := _bluebell(close):
+        facts, flag = bluebell
+        flags.append(flag)
+    return facts, flags + _overdue(close, invoices)
+
+
+def build_flags(close: Close) -> list[Flag]:
+    return build(close)[1]

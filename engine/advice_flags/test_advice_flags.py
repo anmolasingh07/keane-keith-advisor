@@ -1,7 +1,8 @@
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
-from engine.advice_flags import build_flags
+from engine.advice_flags import build, build_flags
 from engine.base import load_close
 
 
@@ -9,7 +10,8 @@ class AdviceFlagTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.close = load_close()
-        cls.flags = {flag["key"].split(".", 1)[1]: flag for flag in build_flags(cls.close)}
+        cls.facts, flags = build(cls.close)
+        cls.flags = {flag["key"].split(".", 1)[1]: flag for flag in flags}
 
     def evidence(self, flag):
         return {(Path(file).name, locator) for file, locator, _ in
@@ -30,6 +32,47 @@ class AdviceFlagTests(unittest.TestCase):
             self.assertIn(item, flag["detail"])
         self.assertEqual(len(flag["sources"]), 59)
         self.assertEqual({file for file, _ in self.evidence(flag)}, {"balance_change_from_activity_2026-11.csv"})
+
+    def test_bluebell_flag_cites_the_disputed_box_four_entry_and_workbook(self):
+        flag = self.flags["bluebell-bci-5512-vat"]
+        self.assertEqual(flag["priority"], "Hold")
+        self.assertIn("BCI-5512.xml shows zero-rated green coffee (category Z, 0% VAT)", flag["detail"])
+        self.assertIn("£3,600.00", flag["detail"])
+        self.assertIn("Fiona: Do not reclaim £720 on BCI-5512. "
+                      "Ask Bluebell for a corrected invoice matching their e-invoice.", flag["detail"])
+        self.assertIn("green coffee is zero-rated under VAT Notice 701/14", flag["detail"])
+        self.assertEqual(self.evidence(flag), {
+            ("bluebell_coffee_imports_BCI-5512.pdf", "page 1"), ("2026-11.csv", "row 11"),
+            ("bluebell_coffee_imports_BCI-5478.pdf", "page 1"),
+            ("Larkhall accounts 2026-27.xlsx", "Costs!A61"),
+            ("Larkhall accounts 2026-27.xlsx", "Green coffee!A11"),
+        })
+        self.assertIn(flag, build_flags(self.close))
+
+    def test_bluebell_corrected_box_four_cites_each_input_vat_document(self):
+        fact, _ = self.facts
+        self.assertEqual(fact["id"], "advice_flags.box4_excluding_bci_5512")
+        self.assertEqual((fact["period"], fact["value"], fact["unit"]),
+                         ("2026-09/2026-11", Decimal("3153.20"), "GBP"))
+        self.assertEqual(fact["method"], "calc: sum(vat) - r1.vat")
+        entries = self.close.entries[4]
+        disputed = next(row for row in entries if row["label"] == "BCI-5512")
+        self.assertEqual(fact["sources"][0], disputed["refs"][0])
+        self.assertCountEqual(fact["sources"], [row["refs"][0] for row in entries])
+        self.assertEqual(self.close.return_boxes[3], Decimal("3873.20"))
+
+    def test_bluebell_corrected_box_five_reclaim_cites_output_vat(self):
+        box_four, box_five = self.facts
+        self.assertEqual(box_five["id"], "advice_flags.box5_excluding_bci_5512")
+        self.assertIn("reclaim", box_five["label"])
+        self.assertEqual((box_five["period"], box_five["value"], box_five["unit"]),
+                         ("2026-09/2026-11", Decimal("604.62"), "GBP"))
+        self.assertTrue(box_five["method"].startswith(f'calc: abs(fact("{box_four["id"]}") - (market_vat('))
+        refs = list(box_four["sources"])
+        for row in self.close.entries[1]:
+            refs.extend(row["refs"] if row["label"].startswith("Saturday market · ") else row["refs"][:1])
+        self.assertCountEqual(box_five["sources"], set(refs))
+        self.assertEqual(self.close.return_boxes[4], Decimal("1324.62"))
 
     def test_missing_invoice_cites_sequence_neighbours(self):
         flag = self.flags["missing-lcr-1247"]
@@ -61,5 +104,7 @@ class AdviceFlagTests(unittest.TestCase):
             self.assertEqual(flag["decision"], "pending")
             self.assertTrue(flag["sources"])
             self.assertTrue(all(ref in self.close.records for ref in flag["sources"]))
+            if flag["key"] == "advice_flags.bluebell-bci-5512-vat":
+                continue
             self.assertEqual(flag["detail"].count("?"), 1)
             self.assertRegex(flag["detail"], r"(Fiona|Maya), .*\?$")
