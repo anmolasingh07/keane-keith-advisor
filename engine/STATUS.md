@@ -7,5 +7,5 @@
 | receivables | Done: bank-matched overdue list, sheet-vs-bank flags |
 | unit_economics | Not started |
 | scenario | Done: Steamline inputs, weekly funding model, 5 questions for Maya |
-| advice_flags | Not started |
+| advice_flags | Done: Pressmark overbilling, Corner Cup uninvoiced |
 | auditor | Not started |
