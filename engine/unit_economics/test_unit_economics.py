@@ -30,7 +30,11 @@ class UnitEconomicsTests(unittest.TestCase):
         sources = [self.close.records[ref] for ref in green["sources"]]
         self.assertEqual(sum("/bills/" in path for path, _, _ in sources), 9)
         self.assertEqual(sum("/exchange_rates/" in path for path, _, _ in sources), 3)
-        self.assertEqual(self.by_key["wholesale_guide"]["value"], D("19.50"))
+        guide = self.by_key["wholesale_guide"]
+        self.assertEqual(guide["value"], "£19.50/kg")
+        self.assertTrue(guide["method"].startswith("calc: r1.G "))
+        cafe_rows = {ref: row for row, ref in self.close.workbook["Cafes"]}
+        self.assertEqual(cafe_rows[guide["sources"][0]][6], guide["value"])
 
     def test_channel_contribution_at_the_same_price(self):
         expected = {

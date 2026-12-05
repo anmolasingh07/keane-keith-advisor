@@ -254,13 +254,15 @@ def build(close: Close) -> tuple[list[Fact], list[Flag]]:
                   "Not a fully loaded roasting cost."),
         ])
     packaging = _pressmark(close, flags)
-    priced = [(money(row[6].removesuffix("/kg")), ref) for row, ref in close.workbook.get("Cafes", [])
+    priced = [(row[6], ref) for row, ref in close.workbook.get("Cafes", [])
               if isinstance(row[6], str) and re.fullmatch(r"£[\d,.]+/kg", row[6])]
+    prices = {money(quote.removesuffix("/kg")) for quote, _ in priced}
     guide = None
-    if priced and len({value for value, _ in priced}) == 1:
-        guide = priced[0][0], [ref for _, ref in priced]
-        facts.append(_fact("wholesale_guide", "Wholesale price guide", *guide,
-                           "Common quoted price guide across the workbook's Cafes rows; not realised revenue."))
+    if len(prices) == 1:
+        guide_refs = [ref for _, ref in priced]
+        guide = prices.pop(), guide_refs
+        facts.append(_fact("wholesale_guide", "Wholesale price guide", priced[0][0], guide_refs,
+                           "calc: r1.G # Quoted price guide in Cafes, not realised revenue."))
     else:
         flags.append(_flag("price_guide_gap", "No single wholesale price guide", [ref for _, ref in priced],
                            "Maya: which wholesale price guide should be used for the channel comparison?"))
