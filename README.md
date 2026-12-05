@@ -37,14 +37,14 @@ For the demo, open a figure in **Briefing** to see its source, try different pay
 | Workstream | Devin sessions | GitHub PRs (merged / total) |
 | --- | ---: | ---: |
 | Anmol — engine and Close foundation | 12 | 18 / 23 |
-| Duc — app and agent | 8 | 4 / 8 |
+| Duc — app and agent | 8 | 6 / 9 |
 | Nicolas — ingestion | 1 | 1 / 1 |
-| Coordinator and this README | 2 | — |
-| **Total** | **23** | **23 / 32** |
+| Coordinator and this README | 2 | 0 / 1 |
+| **Total** | **23** | **25 / 34** |
 
 The session counts cover the Devin sessions visible in our org, all run from Anmol’s coordinator, **Emmy**, and include Emmy itself and this README session. We can’t see Duc’s or Nicolas’s own tool sessions.
 
-[GitHub PRs](https://github.com/anmolasingh07/keane-keith-advisor/pulls?q=is%3Apr) are counted once each, using author, branch and changed paths to assign the workstream. Totals include open and closed PRs.
+[GitHub PRs](https://github.com/anmolasingh07/keane-keith-advisor/pulls?q=is%3Apr) are counted once each, using author, branch and changed paths to assign the workstream. This snapshot includes open and closed PRs, including the PR for this README.
 
 **Showcase: yes.**
 
