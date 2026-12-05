@@ -135,6 +135,11 @@ class Close:
             payout = r["automatic_payout_id"]
             complete = payout_rows.get(r["balance_transaction_id"])
             if complete and payout and complete[0]["automatic_payout_id"] == payout:
+                if any(value is not None and value != complete[0].get(field) for field, value in r.items()):
+                    incomplete_payouts.add(payout)
+                    self.flag("Conflicting truncated Stripe payout row",
+                              "The partial row disagrees with the complete row. Verify both exports before matching.",
+                              [complete[1], ref])
                 continue
             incomplete_payouts.add(payout)
             self.flag("Truncated Stripe payout row",

@@ -126,6 +126,28 @@ class ReconciliationTests(unittest.TestCase):
             self.assertEqual(payout["bank"], original["bank"])
             self.assertEqual(payout["rows"], original["rows"])
             self.assertNotIn("Truncated Stripe payout row", {item["title"] for item in result.issues.values()})
+            self.assertNotIn("Conflicting truncated Stripe payout row", {item["title"] for item in result.issues.values()})
+
+    def test_conflicting_truncated_stripe_row_blocks_payout_match(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            shutil.copytree(DATA, data)
+            stripe = data / "clients/larkhall/stripe/payout_reconciliation_2026-09.csv"
+            with stripe.open(newline="") as source:
+                reader = csv.reader(source)
+                header, row = next(reader), next(reader)
+            row[header.index("gross")] = "51.00"
+            with (data / "this-week/larkhall/conflict.csv").open("w", newline="") as output:
+                csv.writer(output).writerows((header, row[:header.index("gross") + 1]))
+
+            result = Close(data, "open")
+            payout = next(p for p in result.payouts if p["id"] == row[header.index("automatic_payout_id")])
+            self.assertIsNone(payout["bank"])
+            conflict = next(item for item in result.issues.values()
+                            if item["title"] == "Conflicting truncated Stripe payout row")
+            self.assertEqual(conflict["refs"][0], payout["rows"][0][1])
+            self.assertEqual(result.records[conflict["refs"][1]][:2],
+                             ("this-week/larkhall/conflict.csv", "row 2"))
 
     def test_tillpoint_counts_repeat_lines_but_not_repeat_export(self):
         with TemporaryDirectory() as tmp:
