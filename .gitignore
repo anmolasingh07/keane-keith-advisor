@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+data/book.pkl
+data/approvals.jsonl
+.pytest_cache/

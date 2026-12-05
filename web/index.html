@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Larkhall · Advisor</title>
+<style>
+  :root{--ink:#1d1d1b;--muted:#6b6b66;--line:#e6e4de;--bg:#f7f6f2;--card:#fff;--accent:#1f5f4a;--warn:#a35a00;--bad:#a12a2a;--chat:#e7f6dd;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--ink);background:var(--bg)}
+  header{display:flex;align-items:baseline;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);background:#fff}
+  header h1{font-size:16px;margin:0}
+  header span{color:var(--muted);font-size:13px}
+  main{display:grid;grid-template-columns:340px 1fr 380px;gap:0;height:calc(100vh - 50px)}
+  section{overflow:auto;padding:16px 18px;border-right:1px solid var(--line)}
+  h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:4px 0 10px}
+  /* Maya */
+  #maya{background:#efeae2;display:flex;flex-direction:column;padding:0}
+  #maya .top{padding:12px 16px;background:#075e54;color:#fff;font-weight:600}
+  #maya .top small{display:block;font-weight:400;opacity:.8}
+  #thread{flex:1;overflow:auto;padding:12px}
+  .bubble{max-width:88%;padding:8px 10px;border-radius:8px;margin:6px 0;white-space:pre-wrap;box-shadow:0 1px 0 rgba(0,0,0,.06);font-size:13.5px}
+  .bubble.m{background:#fff}
+  .bubble.k{background:var(--chat);margin-left:auto}
+  .bubble.auto{opacity:.75;font-style:italic}
+  .bubble .when{display:block;font-size:11px;color:var(--muted);margin-top:4px;text-align:right}
+  #chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0}
+  .chip{border:1px solid #c9c3b8;background:#fff;border-radius:14px;padding:4px 10px;font-size:12px;cursor:pointer}
+  #ask{display:flex;gap:6px;padding:10px 12px}
+  #ask input{flex:1;padding:9px 12px;border-radius:18px;border:1px solid #ccc;font:inherit}
+  #ask button{border:0;border-radius:18px;background:#075e54;color:#fff;padding:0 14px;cursor:pointer}
+  /* Fiona */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .card h3{margin:0 0 6px;font-size:15px}
+  .pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;border:1px solid currentColor;margin-right:6px}
+  .critical{color:var(--bad)} .high{color:var(--warn)} .medium{color:#7a6a00} .low{color:var(--muted)}
+  .observed,.computed{color:var(--accent)} .assumed{color:var(--warn)} .unknown{color:var(--bad)}
+  .lines{list-style:none;padding:0;margin:8px 0}
+  .lines li{padding:5px 0;border-top:1px dashed var(--line);display:flex;gap:10px;align-items:flex-start}
+  .lines li span.t{flex:1}
+  .ev{font-size:11px;color:var(--accent);cursor:pointer;white-space:nowrap;border:1px solid #cfe0d9;border-radius:8px;padding:0 6px;background:#f3faf7}
+  .ev.none{color:var(--muted);border-color:var(--line);background:#fafafa;cursor:default}
+  .sub{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-top:10px}
+  textarea{width:100%;min-height:170px;font:13px/1.45 system-ui;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:6px}
+  .row{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  .btn{border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:8px;padding:7px 14px;cursor:pointer;font:inherit}
+  .btn.ghost{background:#fff;color:var(--ink)}
+  .llm{font-size:12px;color:var(--muted)}
+  .llm.bad{color:var(--bad)}
+  .headline{font-size:15px;font-weight:600;margin:4px 0 6px}
+  .act label{display:flex;gap:8px;padding:4px 0}
+  .act details{margin-left:24px;font-size:12px;color:var(--muted);white-space:pre-wrap}
+  svg{width:100%;height:150px;background:#fbfbf8;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+  /* Evidence */
+  #evidence{border-right:0;background:#fcfcfa}
+  .drv{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
+  .drv b{font-family:var(--mono);font-weight:500}
+  .src{font-family:var(--mono);font-size:11.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;max-height:340px}
+  .src div{white-space:pre}
+  .src .hit{background:#fff3c4}
+  .evlist div{font-size:12px;padding:3px 0;border-bottom:1px dotted var(--line);cursor:pointer}
+  .evlist code{font-family:var(--mono);color:var(--accent)}
+  .empty{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<header><h1>Larkhall Coffee Roasters · Advisor</h1><span>Every number comes from code over Maya's own files. Claude only words it. Fiona approves before Maya sees anything.</span></header>
+<main>
+  <section id="maya">
+    <div class="top">Maya Fernandes<small>WhatsApp · Larkhall Coffee</small></div>
+    <div id="thread"></div>
+    <div id="chips">
+      <span class="chip">Sales are up but the bank keeps going down. Why?</span>
+      <span class="chip">Can I take the Steamline deal?</span>
+      <span class="chip">What if I charge £17.50 on 30 days?</span>
+      <span class="chip">What if I charge £16 on 60 days and the dollar rises 10%?</span>
+    </div>
+    <form id="ask"><input id="q" placeholder="Ask as Maya…" autocomplete="off"><button>Send</button></form>
+  </section>
+
+  <section id="fiona">
+    <h2>Before Maya hears anything</h2>
+    <div id="findings"></div>
+    <h2>Waiting for your review</h2>
+    <div id="queue"></div>
+    <h2>Decision log</h2>
+    <div id="log" class="empty"></div>
+  </section>
+
+  <section id="evidence">
+    <h2>Larkhall's drivers</h2>
+    <div id="drivers"></div>
+    <h2 style="margin-top:18px">Evidence</h2>
+    <div id="factbox" class="empty">Click any “source” tag to see where a number comes from.</div>
+    <div id="srcbox"></div>
+  </section>
+</main>
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const fmt=(v,u)=>v==null?'unknown':(u==='GBP'?(v<0?'-':'')+'£'+Math.abs(Number(v)).toLocaleString('en-GB',{maximumFractionDigits:2}):u==='GBP/kg'?'£'+Number(v).toFixed(2)+'/kg':Number(v).toLocaleString('en-GB',{maximumFractionDigits:2})+' '+u);
+let STATE={};
+
+async function load(){
+  STATE=await (await fetch('/api/state')).json();
+  // Maya
+  $('#thread').innerHTML=STATE.thread.map(m=>`<div class="bubble ${m.who==='Maya'?'m':'k'} ${m.auto?'auto':''}">${esc(m.text)}<span class="when">${esc(m.who)} ${esc(m.when||'')}</span></div>`).join('');
+  $('#thread').scrollTop=1e9;
+  // Findings
+  $('#findings').innerHTML=STATE.findings.map(f=>`<div class="card"><span class="pill ${f.severity}">${f.severity}</span><span class="pill low">for ${esc(f.for)}</span>
+    <h3>${esc(f.title)}</h3><div>${esc(f.detail)}</div><div class="sub">Action</div><div>${esc(f.action)}</div>
+    <div class="row">${(f.evidence||[]).map(e=>`<span class="ev" data-src='${esc(JSON.stringify(e))}'>${esc(e.file.split('/').pop())}${e.row?' row '+e.row:e.line?' line '+e.line:''}</span>`).join('')}</div></div>`).join('');
+  // Queue
+  $('#queue').innerHTML=STATE.queue.length?STATE.queue.map(card).join(''):'<div class="empty">Nothing waiting.</div>';
+  STATE.queue.forEach(i=>{ if(i.advice.intent==='steamline') chart(i) });
+  // Log
+  $('#log').innerHTML=STATE.log.length?STATE.log.slice().reverse().map(l=>`<div class="card" style="padding:8px 12px"><span class="pill ${l.decision==='approved'?'computed':'critical'}">${l.decision}</span>${esc(l.intent)} · ${esc(l.reviewer)} · ${esc(l.ts)}${l.edited?' · edited':''}${l.actions_approved.length?' · actions: '+esc(l.actions_approved.join(', ')):''}</div>`).join(''):'No decisions yet.';
+  // Drivers
+  $('#drivers').innerHTML=STATE.drivers.map(d=>`<div class="drv" data-fact="${d.key}"><span><span class="pill ${d.status}">${d.status}</span>${esc(d.label)}</span><b>${esc(fmt(d.value,d.unit))}</b></div>`).join('');
+}
+
+function line(l,cls=''){
+  const ev = l.fact?`<span class="ev" data-fact="${l.fact}">source${l.evidence&&l.evidence.length?' · '+l.evidence.length:''}</span>`:`<span class="ev none">no source</span>`;
+  return `<li class="${cls}"><span class="t">${esc(l.text)}</span>${ev}</li>`;
+}
+function card(i){
+  const a=i.advice, r=i.llm;
+  const llm = r.used_model?'<span class="llm">Worded by Claude · every number checked against the computed draft</span>'
+            : r.rejected_numbers&&r.rejected_numbers.length?`<span class="llm bad">Claude's rewording rejected: it added ${esc(r.rejected_numbers.join(', '))}. Using the computed draft.</span>`
+            : `<span class="llm">Computed draft (${esc(r.reason||'template')})</span>`;
+  return `<div class="card" data-id="${a.id}">
+    <span class="pill low">${a.question.startsWith('(')?'speaking first':'asked by Maya'}</span><span class="pill low">${esc(a.intent)}</span>
+    <div class="headline">${esc(a.headline)}</div>
+    <div class="sub">How I got there</div><ul class="lines">${a.lines.map(l=>line(l)).join('')}</ul>
+    ${a.intent==='steamline'?`<svg id="chart-${a.id}"></svg><div class="llm">Bank balance by week · grey: without Steamline · green: with it</div>`:''}
+    ${a.assumed.length?`<div class="sub assumed">What I assumed</div><ul class="lines">${a.assumed.map(l=>line(l)).join('')}</ul>`:''}
+    ${a.unknown.length?`<div class="sub unknown">What I can't tell</div><ul class="lines">${a.unknown.map(l=>line(l)).join('')}</ul>`:''}
+    ${a.for_fiona.length?`<div class="sub critical">Fiona first</div><ul class="lines">${a.for_fiona.map(f=>`<li><span class="t"><b>${esc(f.title)}.</b> ${esc(f.action)}</span></li>`).join('')}</ul>`:''}
+    <div class="sub">Proposed actions (tick the ones you approve)</div>
+    <div class="act">${a.actions.map(x=>`<label><input type="checkbox" value="${x.id}" checked> ${esc(x.text)}</label>${x.draft?`<details><summary>draft</summary>${esc(x.draft)}</details>`:''}`).join('')}</div>
+    <div class="sub">Message to Maya</div>${llm}
+    <textarea>${esc(i.text)}</textarea>
+    <div class="row"><button class="btn" data-decide="approved">Approve and send to Maya</button><button class="btn ghost" data-decide="rejected">Reject</button><span class="llm" data-msg></span></div>
+  </div>`;
+}
+async function chart(i){
+  const p=i.advice.data.price, t=i.advice.data.terms;
+  const d=await (await fetch(`/api/forecast?price=${p}&terms=${t}`)).json();
+  const svg=document.getElementById('chart-'+i.advice.id); if(!svg) return;
+  const all=[...d.base,...d.deal].map(x=>x[1]), lo=Math.min(0,...all), hi=Math.max(...all), W=600,H=150,n=d.base.length;
+  const X=k=>10+k*(W-20)/(n-1), Y=v=>H-10-(v-lo)*(H-20)/(hi-lo);
+  const path=s=>s.map((x,k)=>(k?'L':'M')+X(k).toFixed(1)+' '+Y(x[1]).toFixed(1)).join(' ');
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=`<line x1="10" x2="${W-10}" y1="${Y(0)}" y2="${Y(0)}" stroke="#a12a2a" stroke-dasharray="3 3"/>
+   <path d="${path(d.base)}" fill="none" stroke="#9a9a92" stroke-width="2"/><path d="${path(d.deal)}" fill="none" stroke="#1f5f4a" stroke-width="2.5"/>
+   <text x="12" y="14" font-size="11" fill="#6b6b66">${d.base[0][0]}</text>
+   <text x="14" y="${Y(d.deal[0][1])-6}" font-size="11" fill="#1d1d1b">£${Math.round(d.deal[0][1]).toLocaleString('en-GB')}</text>
+   <text x="${W-90}" y="${Y(d.deal[n-1][1])+16}" font-size="11" fill="#1f5f4a">£${Math.round(d.deal[n-1][1]).toLocaleString('en-GB')}</text>
+   <text x="${W-90}" y="${Y(d.base[n-1][1])+16}" font-size="11" fill="#6b6b66">£${Math.round(d.base[n-1][1]).toLocaleString('en-GB')}</text>
+   <text x="14" y="${Y(0)-4}" font-size="10" fill="#a12a2a">£0</text><text x="${W-80}" y="14" font-size="11" fill="#6b6b66">${d.base[n-1][0]}</text>`;
+}
+async function showFact(key){
+  const f=await (await fetch('/api/fact?key='+encodeURIComponent(key))).json();
+  $('#factbox').className='';
+  $('#factbox').innerHTML=`<div class="card"><span class="pill ${f.status}">${f.status}</span><b>${esc(f.label)}</b>
+   <div style="font-family:var(--mono);font-size:16px;margin:6px 0">${esc(fmt(f.value,f.unit))}</div>
+   ${f.note?`<div class="llm">${esc(f.note)}</div>`:''}${f.ask?`<div class="llm unknown">Question to ask: ${esc(f.ask)}</div>`:''}
+   <div class="sub">${f.evidence_count} source line${f.evidence_count===1?'':'s'}${f.evidence_count>f.evidence.length?' (first '+f.evidence.length+' shown)':''}</div>
+   <div class="evlist">${f.evidence.map(e=>`<div data-src='${esc(JSON.stringify(e))}'><code>${esc(e.file.split('/').slice(-2).join('/'))}${e.row?' r'+e.row:''}${e.line?' p'+e.page+':'+e.line:''}</code> ${esc(e.text||'')}</div>`).join('')||'<span class="empty">Computed from the facts above it; no single source row.</span>'}</div></div>`;
+  $('#srcbox').innerHTML='';
+  if(f.evidence.length) showSrc(f.evidence[0]);
+}
+async function showSrc(e){
+  const q=new URLSearchParams({file:e.file}); if(e.row) q.set('row',e.row); if(e.page) q.set('page',e.page); if(e.line) q.set('line',e.line);
+  const s=await (await fetch('/api/source?'+q)).json();
+  $('#srcbox').innerHTML=`<div class="llm">${esc(s.file)}</div><div class="src">${s.header?`<div style="color:#999">${esc(s.header)}</div>`:''}${(s.lines||[]).map(l=>`<div class="${l.hit?'hit':''}">${esc(String(l.n).padStart(4))}  ${esc(l.text)}</div>`).join('')}</div>`;
+  const h=$('#srcbox .hit'); if(h) h.scrollIntoView({block:'center'});
+}
+document.addEventListener('click',async ev=>{
+  const t=ev.target;
+  if(t.dataset.fact) return showFact(t.dataset.fact);
+  const src=t.closest('[data-src]'); if(src) return showSrc(JSON.parse(src.dataset.src));
+  if(t.classList.contains('chip')){ $('#q').value=t.textContent; return ask(); }
+  if(t.dataset.decide){
+    const c=t.closest('.card'), id=c.dataset.id;
+    const body={id,decision:t.dataset.decide,text:c.querySelector('textarea').value,actions:[...c.querySelectorAll('.act input:checked')].map(x=>x.value)};
+    let r=await fetch('/api/decide',{method:'POST',body:JSON.stringify(body)});
+    if(r.status===409){ const j=await r.json();
+      if(!confirm('You changed numbers the books do not support: '+j.numbers.join(', ')+'. Send anyway (it will be logged)?')) return;
+      body.override=true; r=await fetch('/api/decide',{method:'POST',body:JSON.stringify(body)}); }
+    load();
+  }
+});
+async function ask(){ const text=$('#q').value.trim(); if(!text) return; $('#q').value='';
+  $('#thread').insertAdjacentHTML('beforeend',`<div class="bubble m">${esc(text)}</div><div class="bubble k auto">working it out from your books…</div>`); $('#thread').scrollTop=1e9;
+  await fetch('/api/ask',{method:'POST',body:JSON.stringify({text})}); load(); }
+$('#ask').addEventListener('submit',e=>{e.preventDefault();ask()});
+load();
+</script>
+</body>
+</html>
