@@ -416,8 +416,42 @@ def _turn(provider, response):
     return assistant, calls, text
 
 
+def _dumps(result):
+    return json.dumps(result, default=str, ensure_ascii=False)
+
+
+def _compact(result):
+    """Shrink an over-long result by structure: totals stay whole, the largest groups survive, the rest are counted."""
+    if not isinstance(result, dict):
+        return result
+    out = {k: v for k, v in result.items()}
+    lists = [k for k, v in out.items() if isinstance(v, list)]
+    for k in lists:
+        items = [({i: x for i, x in item.items() if i not in ("sample_sources", "sources")} if isinstance(item, dict)
+                  else item) for item in out[k]]
+        if all(isinstance(i, dict) and isinstance(i.get("value"), (int, float)) for i in items):
+            items.sort(key=lambda i: -abs(i["value"]))
+        out[k] = items
+    others = [k for k in lists if k != "groups"]
+    for keep in (5, 2, 0):
+        for k in others:
+            while len(_dumps(out)) > TOOL_RESULT_LIMIT and len(out[k]) > keep:
+                out[k].pop()
+                out[k + "_omitted"] = out.get(k + "_omitted", 0) + 1
+        if "groups" in out and keep == 2:
+            while len(_dumps(out)) > TOOL_RESULT_LIMIT and len(out["groups"]) > 1:
+                out["groups"].pop()
+                out["groups_omitted"] = out.get("groups_omitted", 0) + 1
+                out["note_on_length"] = (f"Showing the largest groups only; {out['groups_omitted']} smaller groups "
+                                         "omitted for length. The total covers every group.")
+    return out
+
+
 def _tool_result(result):
-    text = json.dumps(result, default=str, ensure_ascii=False)
+    text = _dumps(result)
+    if len(text) <= TOOL_RESULT_LIMIT:
+        return text
+    text = _dumps(_compact(result))
     if len(text) <= TOOL_RESULT_LIMIT:
         return text
     # Keep the outer tool payload valid JSON even when the preview ends mid-record.
