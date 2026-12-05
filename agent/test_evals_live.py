@@ -2,7 +2,7 @@
 
 Expected figures are never typed into evals.json. Each is an expression over engine fact ids
 (out/facts.json), an engine scenario rerun, or close.py records, resolved when the test runs.
-Skipped without ANTHROPIC_API_KEY. Needs EVALS_MIN_PASS (default 23) of the 25 cases to pass.
+Skipped without the provider key (ANTHROPIC_API_KEY, or GEMINI_API_KEY with LLM_PROVIDER=gemini). Needs EVALS_MIN_PASS (default 23) of the 25 cases to pass.
 """
 import fnmatch
 import json
@@ -120,8 +120,12 @@ def figures(r):
     return out
 
 
-def answered_by_claude(r):
-    return r.get("source") == "claude" or str(r.get("label", "")).startswith("Answered by Claude")
+PROVIDER = os.environ.get("LLM_PROVIDER", "anthropic").lower()
+KEY = "GEMINI_API_KEY" if PROVIDER == "gemini" else "ANTHROPIC_API_KEY"
+
+
+def answered_by_llm(r):
+    return r.get("source") not in (None, "rules") or str(r.get("label", "")).startswith("Answered by")
 
 
 def run_case(case):
@@ -141,8 +145,8 @@ def check(case, r, facts):
         bad.append("no question for Fiona")
     if bool(r.get("refused")) != case.get("refused", False):
         bad.append(f"refused={r.get('refused')!r}")
-    if not case.get("refused") and not answered_by_claude(r):
-        bad.append(f"not answered by Claude ({r.get('label') or r.get('source')}; rejected {r.get('rejected')})")
+    if not case.get("refused") and not answered_by_llm(r):
+        bad.append(f"not answered by the model ({r.get('label') or r.get('source')}; rejected {r.get('rejected')})")
     for name in case.get("names", []):
         if name.lower() not in text.lower():
             bad.append(f"missing {name!r}")
@@ -170,11 +174,11 @@ def check(case, r, facts):
     return bad
 
 
-@unittest.skipUnless(os.environ.get("ANTHROPIC_API_KEY"), "ANTHROPIC_API_KEY not set: live evals skipped")
+@unittest.skipUnless(os.environ.get(KEY), f"{KEY} not set: live evals skipped")
 class LiveEvals(unittest.TestCase):
     def test_pass_rate(self):
         facts = real_facts()
-        with ProcessPoolExecutor(max_workers=int(os.environ.get("EVALS_WORKERS", "6"))) as pool:
+        with ProcessPoolExecutor(max_workers=int(os.environ.get("EVALS_WORKERS", "1" if PROVIDER == "gemini" else "6"))) as pool:
             runs = list(pool.map(run_case, EVALS))
         cases = {c["id"]: c for c in EVALS}
         failed = {}
