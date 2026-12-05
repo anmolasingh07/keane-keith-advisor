@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from agent import narrator, watcher
+from agent import ask, narrator, watcher
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
@@ -115,7 +115,7 @@ pre{white-space:pre-wrap;background:#faf8f5;border:1px solid var(--line);padding
 input[type=text],input[type=number]{padding:12px 14px;font-size:15px;border:1px solid #d6d3d1;border-radius:12px;font-family:inherit;background:#fff}
 input[type=text]:focus{outline:2px solid #e8cdb3;border-color:var(--brand2)}
 button,.btn{padding:10px 16px;border:0;border-radius:10px;background:var(--brand);color:#fff;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none;display:inline-block}
-button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;color:var(--ink)} button.ok{background:var(--good)}
+button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;color:var(--ink)} button.approve{background:var(--good);color:#fff}
 .muted{color:var(--muted);font-size:13px} .ok{color:var(--good)} .bad{color:var(--bad)}
 .ask{display:flex;gap:10px} .ask input{flex:1}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px} .chips a{font-size:13px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);color:var(--ink);text-decoration:none;background:#fff}
@@ -123,6 +123,10 @@ button:hover{filter:brightness(1.1)} button.alt,.btn.alt{background:#f1efec;colo
 .answer{margin-top:18px;padding:18px 20px;border-radius:14px;background:#fbf8f4;border:1px solid #efe4d8;font-size:15.5px}
 .check{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;color:var(--good);background:var(--goodbg);padding:4px 10px;border-radius:999px;margin-top:10px}
 .check.warn{color:var(--warn);background:var(--warnbg)}
+.answer .ph{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700;margin-bottom:4px}
+.answer .big{font-size:17px;font-weight:500;margin:0 0 14px} .answer.refused{background:var(--badbg);border-color:#f1c9bb}
+.part{border-top:1px solid #efe4d8;padding:10px 0 4px} .part ul{margin:4px 0 6px;padding-left:20px} .part li{margin:3px 0;font-size:14.5px}
+.part.fiona p{margin:4px 0 8px;font-weight:500}
 .flag{border-left:4px solid #d6d3d1} .flag.Hold{border-left-color:var(--bad)} .flag.top{border-left-color:var(--brand2)}
 .flag.accepted{border-left-color:var(--good);opacity:.85} .flag.rejected{opacity:.55}
 .flag h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -251,7 +255,41 @@ def kpi(fs, fid, label, sub="", tone=""):
             f'<div class=v>{sign}{esc(narrator.fmt(f))}</div><div class=s>{sub}</div></a>')
 
 
-QUESTIONS = ["Why is my bank balance down?", "Should I take the Steamline deal?", "Who owes me money?", "What about VAT?"]
+QUESTIONS = ["Why did my bank fall?", "Can I take Steamline at £15/kg?", "Which cafes owe me money?"]
+ACCOUNTANT_QUESTIONS = ["Can we reclaim the £720 on BCI-5512?", "Why did my bank fall?", "Update Bluebell's bank details"]
+
+
+def ask_box(path, query, mode, questions):
+    q = query.get("q", "")
+    chips = "".join(f'<a href="{path}?q={quote(x)}#ask">{esc(x)}</a>' for x in questions)
+    who = "Ask your finance manager" if mode == "owner" else "Ask as the accountant"
+    out = [f'<div class=card id=ask><div class=eyebrow>{who}</div><h2 style="margin:6px 0 14px">What would you like to know?</h2>'
+           f'<form action="{path}#ask" class=ask><input type=text name=q value="{esc(q)}" placeholder="{esc(questions[0])}" autocomplete=off>'
+           f'<button>Ask</button></form><div class=chips>{chips}</div>']
+    if q:
+        out.append(render_answer(ask.answer(q, mode)))
+    out.append("</div>")
+    return "".join(out)
+
+
+def render_answer(r):
+    fs = r["facts"]
+
+    def item(i):
+        return linkify(esc(i["text"]), i["facts"], fs)
+    def block(title, items, icon):
+        if not items:
+            return ""
+        lis = "".join(f"<li>{item(i)}</li>" for i in items)
+        return f'<div class=part><div class=ph>{icon} {title}</div><ul>{lis}</ul></div>'
+    check = ('<span class=check>✓ Every figure is a cited fact. Nothing was computed by the model.</span>' if not r["rejected"] else
+             f'<span class="check warn">✓ A model draft used unverified numbers ({esc(", ".join(map(str, r["rejected"])))}) and was blocked. This is the checked answer.</span>')
+    tone = " refused" if r.get("refused") else ""
+    return (f'<div class="answer{tone}"><div class=ph>Answer</div><p class=big>{item(r["answer"])}</p>'
+            + block("How we know", r["how_we_know"], "🔎") + block("Assumptions", r["assumptions"], "📐")
+            + block("What the records can't establish", r["cannot_establish"], "⚠️")
+            + (f'<div class="part fiona"><div class=ph>❓ Question for Fiona</div><p>{item(r["question_for_fiona"])}</p></div>' if r["question_for_fiona"]["text"] else "")
+            + f'{check} <span class=muted>· {esc(r["source"])}</span></div>')
 
 
 def briefing_page(query):
@@ -272,18 +310,7 @@ def briefing_page(query):
     for p in paras:
         body.append(f'<p>{linkify(esc(p["text"]), p["facts"], fs)}</p>')
     body.append("</div>")
-    q = query.get("q", "")
-    chips = "".join(f'<a href="/?q={quote(x)}#ask">{esc(x)}</a>' for x in QUESTIONS)
-    body.append('<div class=card id=ask><div class=eyebrow>Ask your finance manager</div>'
-                '<h2 style="margin:6px 0 14px">What would you like to know?</h2>'
-                f'<form action="/#ask" class=ask><input type=text name=q value="{esc(q)}" placeholder="e.g. Should I take the Steamline deal?" autocomplete=off>'
-                f'<button>Ask</button></form><div class=chips>{chips}</div>')
-    if q:
-        r = narrator.answer(q, fs)
-        check = ('<span class=check>✓ Every number checked against the source data</span>' if not r["rejected"] else
-                 f'<span class="check warn">✓ A draft used numbers not in the data ({esc(", ".join(r["rejected"]))}) and was blocked; this is the checked answer</span>')
-        body.append(f'<div class=answer>{linkify(esc(r["text"]), r["facts"], fs)}<br>{check}</div>')
-    body.append("</div>")
+    body.append(ask_box("/", query, "owner", QUESTIONS))
     ok = [f for f in flags() if status(f["key"]) == "accepted"]
     body.append(f'<h2>Checked by Fiona, your accountant</h2>')
     if ok:
@@ -320,7 +347,7 @@ def record_rows(refs, fs, limit=200):
 
 def fact_page(query):
     fs = facts()
-    f = fs.get(query.get("id", ""))
+    f = fs.get(query.get("id", "")) or ask.extra_fact(query.get("id", ""))
     if not f:
         return None
     body = (f'<a class=back href="javascript:history.back()">← Back</a><div class=eyebrow style="margin-top:14px">Where this number comes from</div>'
@@ -350,11 +377,11 @@ def fiona_page(query):
     rows = sorted(flags(), key=lambda f: f["key"] != BLUEBELL_CORRECTION_FLAG)
     show = query.get("show", "pending")
     counts = {st: sum(status(f["key"]) == st for f in rows) for st in ("pending", "accepted", "rejected")}
-    tabs = "".join(f'<a class="{"on" if show == k else ""}" href="/fiona?show={k}">{label} · {counts.get(k, len(rows))}</a>'
+    tabs = "".join(f'<a class="{"on" if show == k else ""}" href="/fiona?show={k}#q">{label} · {counts.get(k, len(rows))}</a>'
                    for k, label in (("pending", "To review"), ("accepted", "Approved"), ("rejected", "Rejected"), ("all", "All")))
     body = ['<div class=eyebrow>Fiona · accountant review</div><h1>Approval queue</h1>',
             '<p class=sub>Nothing reaches Maya until you approve it. The riskiest items are at the top.</p>',
-            f'<div class=tabs>{tabs}</div>']
+            ask_box("/fiona", query, "accountant", ACCOUNTANT_QUESTIONS), f'<div class=tabs>{tabs}</div>']
     shown = [f for f in rows if show == "all" or status(f["key"]) == show]
     if not shown:
         body.append('<div class="card empty">Nothing here.</div>')
@@ -366,7 +393,7 @@ def fiona_page(query):
             return (f'<form method=post action="/decide" style="display:inline">'
                     f'<input type=hidden name=key value="{esc(f["key"])}"><input type=hidden name=decision value={d}>'
                     f'<input type=hidden name=show value="{esc(show)}"><button class="{cls}">{label}</button></form> ')
-        actions = (btn("accepted", "✓ Approve and send to Maya", "ok") + btn("rejected", "Reject", "alt")) if s_ == "pending" else btn("pending", "Reopen", "alt")
+        actions = (btn("accepted", "✓ Approve and send to Maya", "approve") + btn("rejected", "Reject", "alt")) if s_ == "pending" else btn("pending", "Reopen", "alt")
         label = {"pending": "To review", "accepted": "Approved", "rejected": "Rejected"}[s_]
         body.append(f'<div class="card flag {esc(f["priority"])} {"top" if top else ""} {s_}" id="{esc(f["key"])}">'
                     f'<h3>{esc(f["title"])} <span class="pill {esc(f["priority"])}">{"On hold" if f["priority"] == "Hold" else "Review"}</span>'
@@ -505,8 +532,9 @@ class Handler(BaseHTTPRequestHandler):
             kind = "application/pdf" if path.suffix.lower() == ".pdf" else "text/plain; charset=utf-8" if path.suffix.lower() in (
                 ".csv", ".txt", ".eml", ".xml", ".md", ".json") else "application/octet-stream"
             return self.send(path.read_bytes(), kind, extra={"Content-Disposition": f'inline; filename="{path.name}"'})
-        if parts.path == "/api/ask":
-            return self.send(json.dumps(narrator.answer(query.get("q", ""))), "application/json")
+        if parts.path in ("/ask", "/api/ask"):
+            r = ask.answer(query.get("q", query.get("question", "")), "accountant" if query.get("mode") == "accountant" else "owner")
+            return self.send(json.dumps(r, default=str), "application/json")
         handler = ROUTES.get(parts.path)
         body = handler(query) if handler else None
         if body is None:
@@ -515,13 +543,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
-        form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode()).items()}
+        raw = self.rfile.read(length).decode()
+        form = {k: v[0] for k, v in parse_qs(raw).items()}
         if self.path == "/decide":
             try:
                 decide(form["key"], form["decision"], form.get("note", ""))
             except (KeyError, ValueError):
                 return self.send_error(HTTPStatus.BAD_REQUEST)
             return self.send("", code=HTTPStatus.SEE_OTHER, extra={"Location": f'/fiona?show={quote(form.get("show", "pending"))}'})
+        if self.path == "/ask":
+            try:
+                req = json.loads(raw) if raw.strip().startswith("{") else form
+                r = ask.answer(str(req.get("question", "")), "accountant" if req.get("mode") == "accountant" else "owner")
+            except Exception as e:
+                return self.send(json.dumps({"error": str(e)}), "application/json", HTTPStatus.BAD_REQUEST)
+            return self.send(json.dumps(r, default=str), "application/json")
         if self.path == "/rescan":
             watcher.rerun()
             close(reload=True)

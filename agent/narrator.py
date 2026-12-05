@@ -16,7 +16,7 @@ OUT = ROOT / "out"
 MODEL = os.environ.get("NARRATOR_MODEL", "claude-sonnet-5-5")
 MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
 PLACEHOLDER = re.compile(r"\{fact:([^}]+)\}")
-NUMBER = re.compile(r"(?<![\w.])-?£?\d[\d,]*(?:\.\d+)?%?")
+NUMBER = re.compile(r"(?<![\w.\-/])-?£?\d[\d,]*(?:\.\d+)?%?(?![\w])")
 DATE = re.compile(rf"\b\d{{4}}-\d{{2}}-\d{{2}}\b|\b\d{{1,2}} (?:{MONTHS})[a-z]*(?: \d{{4}})?\b|\b(?:{MONTHS})[a-z]* \d{{4}}\b")
 
 
