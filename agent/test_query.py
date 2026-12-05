@@ -40,7 +40,11 @@ class QueryTest(unittest.TestCase):
                          float((self.quarter("revenue.wholesale") / self.quarter("revenue.total") * 100).quantize(d("0.01"))))
         for g in r["groups"]:
             self.assert_derived(ledger, g["id"])
+            self.assert_derived(ledger, g["share_id"])
+            self.assertEqual(ledger[g["share_id"]]["input_ids"], [g["id"], r["total"]["id"]])
         self.assert_derived(ledger, r["total"]["id"])
+        share = ledger[r["groups"][0]["share_id"]]
+        self.assertEqual(narrator.validate(narrator.fmt(share), {share["id"]: share}), [])
 
     def test_sales_by_customer_product_month_keep_the_total(self):
         total = self.quarter("revenue.total")
@@ -59,8 +63,11 @@ class QueryTest(unittest.TestCase):
         self.assertEqual(d(r["total"]["value"]), d(self.facts["pnl.2026-11.revenue.total"]["value"]))
 
     def test_unknown_period_cannot_be_established(self):
-        r = query.query_sales("channel", period="2026-12")
+        ledger = {}
+        r = query.query_sales("channel", period="2026-12", ledger=ledger)
         self.assertEqual(r["groups"], [])
+        self.assertIsNone(r["total"])
+        self.assertEqual(ledger, {})
         self.assertIn("2026-12", r["cannot_establish"])
         with self.assertRaises(ValueError):
             query.query_sales("channel", period="December")
@@ -111,7 +118,7 @@ class QueryTest(unittest.TestCase):
         groups = {g["group"] for g in query.list_fact_groups(self.facts)}
         self.assertTrue({"pnl.revenue", "cash_bridge.movement"} <= groups)
         hits = [h["id"] for h in query.search(self.facts, "biggest driver of income")]
-        self.assertTrue(any(".revenue." in h for h in hits[:5]), hits)
+        self.assertTrue(all("revenue" in f"{h} {self.facts[h]['label']}".lower() for h in hits[:5]), hits)
         hits = [h["id"] for h in query.search(self.facts, "who owes me money")]
         self.assertTrue(hits[0].startswith("receivables."), hits)
         hits = [h["id"] for h in ask.search_facts(self.facts, "what did we spend")]

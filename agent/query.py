@@ -132,6 +132,9 @@ def _grouped(kind, group_by, period, filters, rows, months, missing, ledger, lab
         g[0] += r["amount"]
         g[1].extend(r["refs"])
         g[2] += 1
+    if not months:
+        return {"group_by": group_by, "period": span, "total": None, "groups": [],
+                "cannot_establish": f"No records for {', '.join(missing)}; the records cover Sep–Nov 2026 only."}
     total = sum((g[0] for g in groups.values()), ZERO)
     total_refs = [ref for g in groups.values() for ref in g[1]]
     note = f" Filters: {json.dumps(filters, sort_keys=True)}." if filters else ""
@@ -141,9 +144,16 @@ def _grouped(kind, group_by, period, filters, rows, months, missing, ledger, lab
     for name, (amount, refs, count) in sorted(groups.items(), key=lambda kv: (-kv[1][0], kv[0])):
         f = register(ledger, _fact(f"{base}.{_slug(name)}", f"{name} {label_of} {span}", span, amount, refs,
                                    f"query_{kind}.group_by.{group_by}", method + note))
-        share = float(_q(amount / total * 100)) if total else None
-        out.append({"group": name, "id": f["id"], "value": f["value"], "rows": count, "share_pct": share,
-                    "sample_sources": f["sources"][:5]})
+        group = {"group": name, "id": f["id"], "value": f["value"], "rows": count, "share_pct": None,
+                 "share_id": None, "sample_sources": f["sources"][:5]}
+        if total:
+            sf = _fact(f"{base}.{_slug(name)}.share", f"{name} share of {label_of} {span}", span,
+                       float(_q(amount / total * 100)), refs, "share",
+                       f"{f['id']} / {total_fact['id']} x 100, rounded to 2dp.", unit="%")
+            sf["input_ids"] = [f["id"], total_fact["id"]]
+            register(ledger, sf)
+            group.update(share_pct=sf["value"], share_id=sf["id"])
+        out.append(group)
     result = {"group_by": group_by, "period": span, "total": {"id": total_fact["id"], "value": total_fact["value"]},
               "groups": out}
     if missing:
