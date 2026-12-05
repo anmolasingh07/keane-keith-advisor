@@ -44,9 +44,9 @@ class AppTest(unittest.TestCase):
     def test_maya_sees_only_accepted_flags(self):
         title = server.flags()[0]["title"]
         with mock.patch.object(server, "status", lambda key, out=None: "pending"):
-            self.assertNotIn(title, server.briefing_page({}).split("Signed off by Fiona")[1])
+            self.assertNotIn(title, server.briefing_page({}).split("Checked by Fiona")[1])
         with mock.patch.object(server, "status", lambda key, out=None: "accepted"):
-            self.assertIn(server.esc(title), server.briefing_page({}).split("Signed off by Fiona")[1])
+            self.assertIn(server.esc(title), server.briefing_page({}).split("Checked by Fiona")[1])
 
     def test_steamline_panel_reruns_the_engine(self):
         base = server.steamline_page({})
