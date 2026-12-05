@@ -170,3 +170,20 @@ class QueryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolResultCapTest(unittest.TestCase):
+    def test_biggest_suppliers_and_exact_total_survive_the_length_cap(self):
+        import json
+        from agent import ask
+        from agent.ledger import Ledger
+        from agent.test_planner import FACTS
+        full = query.query_costs(group_by="supplier", ledger=Ledger(FACTS))
+        self.assertGreater(len(json.dumps(full, default=str)), ask.TOOL_RESULT_LIMIT)
+        shown = json.loads(ask._tool_result(full))
+        self.assertNotIn("truncated", shown)
+        self.assertEqual(shown["total"], full["total"])
+        ranked = sorted(full["groups"], key=lambda g: -g["value"])
+        self.assertEqual([g["id"] for g in shown["groups"]], [g["id"] for g in ranked[:len(shown["groups"])]])
+        self.assertGreaterEqual(len(shown["groups"]), 10)
+        self.assertEqual(len(shown["groups"]) + shown.get("groups_omitted", 0), len(full["groups"]))

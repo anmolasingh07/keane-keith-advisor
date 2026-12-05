@@ -231,8 +231,7 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(assistant["tool_calls"], [call])
         self.assertEqual((result["role"], result["tool_call_id"]), ("tool", "gemini-calc"))
         self.assertLessEqual(len(result["content"]), 4000)
-        self.assertTrue(json.loads(result["content"])["truncated"])
-        self.assertIn('"id": "d1"', json.loads(result["content"])["preview"])
+        self.assertEqual(json.loads(result["content"])["id"], "d1")  # oversized source lists are dropped, not the result
         self.assertEqual(r["label"], "Answered by Gemini (gemini-2.5-flash), 1 tool calls, all figures verified")
         self.assertEqual(r["answer"]["text"], "Sales total £262.25.")
         self.assertEqual(r["provider"], "gemini")
