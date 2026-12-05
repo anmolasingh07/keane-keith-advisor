@@ -7,6 +7,10 @@ override the offer terms; `roast_loss` is a model input. Pass all engine
 modules' results together to `engine.base.write_outputs`; this module does
 not write or replace the shared files on its own.
 
+`python -m engine` calls `run(close)` with the shared Close. This entry point
+uses the Cafes workbook's wholesale price guide as the illustrative price
+input and also emits the cafés' combined usual monthly kg.
+
 The base case repeats November bank cash with dated replacements for the
 known December Meridian and Altiplano USD bills. It is a cash run-rate
 estimate, not an invoice-by-invoice business forecast. The Steamline case

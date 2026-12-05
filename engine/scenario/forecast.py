@@ -222,7 +222,7 @@ def build_facts(close: Close, drivers: Drivers) -> list[Fact]:
         "Use the date in the buyer's email, in the first applicable year.")
     add("assumption.volume", "Steamline monthly volume", kg, "kg/month", [offer_ref],
         "Buyer email" if drivers.kg_per_month is None else "Scenario input overrides the buyer email.")
-    add("assumption.price", "Steamline offered price", drivers.price_per_kg, "GBP/kg", [offer_ref],
+    add("assumption.price", "Steamline modeled price", drivers.price_per_kg, "GBP/kg", [offer_ref],
         "Scenario input, held fixed and treated as net of VAT; the cited email asks for a quote, not a price.")
     add("assumption.customer_terms", "Steamline payment terms from invoice", terms, "days", [offer_ref],
         "Calendar days from invoice per buyer email." if drivers.payment_days is None
