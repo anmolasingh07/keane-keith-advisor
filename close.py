@@ -101,6 +101,7 @@ class Close:
                     self.read_incoming(path)
         bank_keys = set()
         payout_rows = {}
+        incomplete_payouts = set()
         till_rows = {}
         for kind, rows in csv_files:
             for r, ref in rows:
@@ -113,6 +114,11 @@ class Close:
                             bank_keys.add(identity)
                     elif kind in ("stripe", "payout"):
                         if kind == "payout":
+                            if any(r[k] is None for k in PAYOUT):
+                                incomplete_payouts.add(r["automatic_payout_id"])
+                                self.flag("Truncated Stripe payout row",
+                                          "This row was excluded. Obtain the complete payout export before matching it.", [ref])
+                                continue
                             self.unique(payout_rows, r["balance_transaction_id"], r, ref)
                         else:
                             self.unique(self.activity, r["balance_transaction_id"], r, ref)
@@ -120,7 +126,7 @@ class Close:
                         self.unique(till_rows, (r["transaction_id"], r.get("item"), r.get("time")), r, ref)
                 except (KeyError, ValueError, ArithmeticError):
                     self.flag("Unreadable row", "This row was excluded. Check the date and amount fields.", [ref])
-        self.stripe(payout_rows)
+        self.stripe(payout_rows, incomplete_payouts)
         self.market(till_rows)
         self.documents()
         self.bank_exceptions()
@@ -247,7 +253,7 @@ class Close:
                 if ref not in self.used and first <= d <= last and label in title.upper() and value > 0
                 and (amount is None or amount == value)]
 
-    def stripe(self, raw_payouts):
+    def stripe(self, raw_payouts, incomplete_payouts):
         groups = defaultdict(list)
         for _, (r, ref) in raw_payouts.items():
             groups[r["automatic_payout_id"]].append((r, ref))
@@ -283,7 +289,7 @@ class Close:
                           "Get the missing activity before relying on Boxes 6 and 7; payout rows are not posted twice.",
                           missing_activity)
             candidates = self.bank_candidates("STRIPE", effective - DAY, effective + 3 * DAY, net)
-            matched = candidates[0][3] if len(candidates) == 1 and valid else None
+            matched = candidates[0][3] if len(candidates) == 1 and valid and payout not in incomplete_payouts else None
             if matched:
                 self.used.add(matched)
             else:

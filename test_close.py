@@ -71,6 +71,7 @@ class ReconciliationTests(unittest.TestCase):
                 writer.writerow(("Automatic Payout ID", "Automatic Payout Effective At", "Balance Transaction Id",
                                  "Created", "Currency", "Description", "Fee", "Gross", "Net", "Reporting Category"))
                 writer.writerow(("po_test", "2026-12-04", "tx_test", "2026-11-30", "GBP", "Coffee", "1", "42", "41", "charge"))
+                writer.writerow(("po_test", "2026-12-04", "tx_short", "2026-11-30"))
             result = Close(data, "open")
             payout = next(p for p in result.payouts if p["id"] == "po_test")
             self.assertIsNone(payout["bank"])
@@ -81,6 +82,8 @@ class ReconciliationTests(unittest.TestCase):
                            if item["title"] == "Payout rows missing from Stripe activity" and "po_test:" in item["detail"])
             self.assertEqual(missing["refs"], [payout["rows"][0][1]])
             self.assertEqual(result.return_boxes[5:7], self.draft.return_boxes[5:7])
+            truncated = next(item for item in result.issues.values() if item["title"] == "Truncated Stripe payout row")
+            self.assertEqual(result.records[truncated["refs"][0]][1], "row 3")
             cash = next(item for item in result.issues.values() if item["title"] == "Market cash withdrawal")
             self.assertIn("stall change float", cash["detail"])
             self.assertTrue(any("transcripts/" in result.records[ref][0] for ref in cash["refs"]))
