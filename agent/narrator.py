@@ -17,7 +17,8 @@ OUT = ROOT / "out"
 MODEL = os.environ.get("NARRATOR_MODEL", "claude-sonnet-5-5")
 MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
 PLACEHOLDER = re.compile(r"\{fact:([^}|]+)(\|k)?\}")
-NUMBER = re.compile(r"(?<![\w.\-/])-?£?\d[\d,]*(?:\.\d+)?(?:%|k)?(?![\w])")
+NUMBER = re.compile(r"(?<![\w.\-/])-?£?\d[\d,]*(?:\.\d+)?%?(?![\w])")
+K_NUMBER = re.compile(r"(?<![\w.\-/])-?£?\d[\d,]*(?:\.\d+)?k(?![\w])")  # short £k references
 DATE = re.compile(rf"\b\d{{4}}-\d{{2}}-\d{{2}}\b|\b\d{{1,2}} (?:{MONTHS})[a-z]*(?: \d{{4}})?\b|\b(?:{MONTHS})[a-z]* \d{{4}}\b")
 
 
@@ -107,12 +108,14 @@ def validate(text, facts, ledger=None):
     short = {fmt_k(f).lstrip("£") for f in facts.values() if f.get("unit") == "GBP" and is_number(f["value"])}
     stripped = DATE.sub(" ", text)
     out = []
+    for tok in K_NUMBER.findall(stripped):
+        if tok.lstrip("-").lstrip("£") not in short:
+            out.append(tok)
     for tok in NUMBER.findall(stripped):
         bare = tok.lstrip("-").lstrip("£")
-        if tok.endswith("k") or (bare in short and "." not in bare and "," in bare):
-            if bare not in short:
-                out.append(tok)
-        elif _decimal_token(tok) not in derived_numbers and _norm(tok) not in allowed:
+        if bare in short and "." not in bare and "," in bare:
+            continue
+        if _decimal_token(tok) not in derived_numbers and _norm(tok) not in allowed:
             out.append(tok)
     return out
 
