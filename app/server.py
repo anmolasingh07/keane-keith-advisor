@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from agent import ask, narrator, watcher
+from app import charts
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
@@ -166,6 +167,8 @@ input[type=range]{width:100%;accent-color:var(--brand)}
 .empty{text-align:center;padding:30px;color:var(--muted)}
 @media(max-width:800px){.grid,.grid.g3,.grid.g2,.slider{grid-template-columns:1fr 1fr}.nav .who{display:none}}
 """
+CSS += charts.CSS
+
 NAV = [("/", "Briefing", "maya"), ("/steamline", "Steamline what-if", "maya"), ("/fiona", "Approvals", "fiona"),
        ("/changes", "What changed", "fiona"), ("/facts", "All facts", "fiona")]
 
@@ -269,13 +272,13 @@ def waterfall_html(fs):
             '<p class=muted style="margin:12px 0 0">Each step adds up the engine\'s monthly bridge facts. Click any figure for the bank rows behind it.</p></div>')
 
 
-def kpi(fs, fid, label, sub="", tone=""):
+def kpi(fs, fid, label, sub="", tone="", spark=""):
     f = fs.get(fid)
     if not f:
         return ""
     sign = "−" if narrator.is_number(f["value"]) and f["value"] < 0 else ""
     return (f'<a class="kpi {tone}" href="/fact?id={quote(fid)}"><div class=l>{esc(label)}</div>'
-            f'<div class=v>{sign}{esc(narrator.fmt(f))}</div><div class=s>{sub}</div></a>')
+            f'<div class=v>{sign}{esc(narrator.fmt(f))}</div><div class=s>{sub}</div>{spark}</a>')
 
 
 QUESTIONS = ["What's my biggest driver of revenue?", "Why did my bank fall while sales grew?",
@@ -407,8 +410,10 @@ def briefing_page(query):
             '<h1>Good morning, Maya. Sales are up, but cash is down.</h1>',
             '<p class=sub>Here is why, in plain English. Every figure is clickable and opens the rows it came from.</p>',
             '<div class=grid>',
-            kpi(fs, "pnl.2026-11.revenue.total", "November sales", "Up every month since September", "good"),
-            kpi(fs, "cash_bridge.movement", "Change in bank, Sep–Nov", "While sales grew", "bad"),
+            kpi(fs, "pnl.2026-11.revenue.total", "November sales", "Up every month since September", "good",
+                charts.sparkline(charts.month_series(fs, "pnl.{m}.revenue.total"), charts.GOOD)),
+            kpi(fs, "cash_bridge.movement", "Change in bank, Sep–Nov", "While sales grew", "bad",
+                charts.sparkline(charts.month_series(fs, "cash_bridge:{m}:closing"), charts.BAD)),
             kpi(fs, "cash_bridge.closing", "Bank balance, 30 Nov", "From £30,078.71 on 31 Aug" if "cash_bridge.opening" in fs else ""),
             kpi(fs, "cash_bridge.payments.green-coffee", "Paid for green coffee", "Biggest outflow, paid before cafés pay you"),
             '</div>']
@@ -423,7 +428,18 @@ def briefing_page(query):
         body.append('<div class="card story"><div class=eyebrow>Where the cash went</div>'
                     f'<h2 style="margin:6px 0 16px">{linkify(esc(story["headline"]["text"]), story["headline"]["facts"], fs)}</h2>'
                     f'<div class=pcards>{cards}</div>{action}</div>')
-    body.append(waterfall_html(fs))
+    body.append('<nav class=chapnav aria-label="Walk through the quarter">' + "".join(
+        f'<a href="#ch{i}">{i} · {t}</a>' for i, t in enumerate(
+            ["Bank, day by day", "Where sales come from", "Money in vs out", "Profit to cash", "Who owes you", "What a kilo earns"], 1)) + "</nav>")
+    try:
+        bank = close().records
+    except Exception:  # the briefing still renders from facts alone
+        bank = []
+    end = fs.get("cash_bridge.movement")
+    for i, chart in enumerate([charts.bank_timeline(bank, charts.num(fs, "cash_bridge.opening"), fs), charts.revenue_mix(fs),
+                               charts.cash_in_out(fs), charts.waterfall(waterfall_steps(fs), end and end["value"]),
+                               charts.receivables(fs), charts.unit_economics(fs)], 1):
+        body.append(f'<div id=ch{i}>{chart}</div>')
     body.append(ask_box("/", query, "owner", QUESTIONS))
     ok = [f for f in flags() if status(f["key"]) == "accepted"]
     body.append(f'<h2>Checked by Fiona, your accountant</h2>')
@@ -433,6 +449,7 @@ def briefing_page(query):
     else:
         body.append(f'<div class="card empty">Fiona is reviewing {pending} items before they reach you. '
                     'Anything she approves will appear here.</div>')
+    body.append(charts.SCRIPT)
     return page("/", "Briefing", "".join(body))
 
 
@@ -527,6 +544,30 @@ def _paid_after_low(live):
         return False
 
 
+_TERMS_CACHE = {}
+
+
+def terms_sensitivity(kg, price, days, error):
+    """Rerun the engine at a few payment terms so Maya sees what to negotiate."""
+    if error:
+        return ""
+    rows = []
+    try:
+        from engine.scenario import Drivers, build_facts
+        for d in (0, 30, 45, 60, 90):
+            key = (kg, price, d)
+            if key not in _TERMS_CACHE:
+                got = {f["id"]: f for f in build_facts(close(), Drivers(price_per_kg=Decimal(price), kg_per_month=Decimal(kg),
+                                                                         payment_days=d))}
+                val = lambda k: float(got[k]["value"]) if k in got else 0.0  # noqa: E731
+                _TERMS_CACHE[key] = (d, val("scenario.steamline.extra_working_capital") + val("scenario.steamline.total_funding_gap"),
+                                     val("scenario.steamline.lowest_balance"))
+            rows.append(_TERMS_CACHE[key])
+    except Exception:  # the sensitivity panel is extra; the main answer stands without it
+        return ""
+    return charts.terms_sensitivity(rows, float(days))
+
+
 def steamline_page(query):
     fs = facts()
     base = {k: fs[k] for k in fs if k.startswith("scenario.")}
@@ -566,11 +607,6 @@ def steamline_page(query):
     weeks = sorted({m[1] for k in live if (m := re.match(r"scenario\.steamline\.week_(\d+)\.closing", k))})
     buffer = live.get("scenario.assumption.cash_buffer", {}).get("value", 0)
     vals = [(live.get(f"scenario.baseline.week_{w}.closing", {}).get("value", 0), live[f"scenario.steamline.week_{w}.closing"]["value"]) for w in weeks]
-    top = max([max(b, s_) for b, s_ in vals] + [1])
-    bars = "".join(f'<div class=wk><div class=b style="height:{max(b, 0) / top * 100:.1f}%" title="Week {int(w)} without: £{b:,.2f}"></div>'
-                   f'<div class="s{" below" if s_ < buffer else ""}" style="height:{max(s_, 0) / top * 100:.1f}%" title="Week {int(w)} with Steamline: £{s_:,.2f}"></div></div>'
-                   for w, (b, s_) in zip(weeks, vals))
-    axis = "".join(f"<span>W{int(w)}</span>" for w in weeks)
     js = ("<script>document.querySelectorAll('input[type=range]').forEach(r=>{const o=document.getElementById(r.name+'_o');"
           "r.addEventListener('input',()=>o.textContent=o.dataset.pre+Number(r.value).toLocaleString()+o.dataset.post);"
           "r.addEventListener('change',()=>r.form.submit())})</script>")
@@ -589,14 +625,11 @@ def steamline_page(query):
             f'<div class=kpi><div class=l>Lowest balance without Steamline</div><div class=v>{link("scenario.baseline.lowest_balance")}</div><div class=s>{esc(v("scenario.baseline.lowest_date"))}</div></div>'
             f'<div class="kpi {"bad" if extra or gap else "good"}"><div class=l>Lowest balance with Steamline</div><div class=v>{esc(v("scenario.steamline.lowest_balance"))}</div><div class=s>{esc(v("scenario.steamline.lowest_date"))}</div></div>'
             f'<div class=kpi><div class=l>Break-even price (direct costs)</div><div class=v>{link("scenario.break_even_price")}</div><div class=s>Peak cash tied up: {esc(v("scenario.steamline.peak_cash_draw"))}</div></div></div>'
-            f'<div class=card><div style="display:flex;justify-content:space-between;align-items:center"><b>Weekly closing bank balance</b>'
-            f'<div class=legend><span><i style="background:#d6d3d1"></i>Without Steamline</span><span><i style="background:var(--brand2)"></i>With Steamline</span>'
-            f'<span><i style="background:var(--bad)"></i>Below {esc(v("scenario.assumption.cash_buffer"))} buffer</span></div></div>'
-            f'<div class=chart>{bars}</div><div class=axis>{axis}</div></div>'
+            + charts.forecast(live, buffer) + terms_sensitivity(kg, price, days, error) +
             '<details class=card><summary><b>Assumptions the engine used</b> <span class=muted>(each one cites its source)</span></summary><table style="margin-top:12px">' + "".join(
                 f'<tr><td>{esc(f["label"])}</td><td><a class=n href="/fact?id={quote(k)}">{esc(narrator.fmt(f))}</a></td>'
                 f'<td class=muted>{esc(f["method"][:140])}</td></tr>'
-                for k, f in sorted(live.items()) if k.startswith("scenario.assumption.")) + "</table></details>" + js)
+                for k, f in sorted(live.items()) if k.startswith("scenario.assumption.")) + "</table></details>" + js + charts.SCRIPT)
     return page("/steamline", "Steamline", body)
 
 
